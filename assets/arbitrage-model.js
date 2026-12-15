@@ -149,7 +149,7 @@ export function opportunities(snapshot, options = {}, now = Date.now()) {
     const buyAssessment = assessPrice(buy, item, { snapshotTime: buyMarket.snapshot });
     const sellAssessment = assessPrice(sell, item, { snapshotTime: sellMarket.snapshot });
     const conservativeSellPrice = sellAssessment.conservativePrice;
-    const sellPrice = joker ? Math.floor(sell.ask * sellFraction) : conservativeSellPrice;
+    const sellPrice = joker ? Math.floor(sell.ask * sellFraction + Number.EPSILON * sell.ask) : conservativeSellPrice;
     const profit = sellPrice - Math.floor(sellPrice * fee) - buy.ask - cost;
     const conservativeProfit = conservativeSellPrice - Math.floor(conservativeSellPrice * fee) - buy.ask - cost;
     const roi = profit / buy.ask * 100;

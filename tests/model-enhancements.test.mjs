@@ -86,6 +86,8 @@ test('Joker exposes a tenfold repricing and supports selling below the inflated 
   assert.equal(filterRows([joker],{hideSuspicious:true}).length,0);
   const discounted=opportunities(data,{route:'alliance-neutral',pricingMode:'joker',jokerSellFraction:1/3},NOW).find(r=>r.id===3427);
   assert.equal(discounted.sellPrice,2000);assert.equal(discounted.profit,1100);
+  const percentage=opportunities(data,{route:'alliance-neutral',pricingMode:'joker',jokerSellFraction:33.3/100},NOW).find(r=>r.id===3427);
+  assert.equal(percentage.sellPrice,1998,'Percentage conversion must not lose a copper to floating-point error');
   assert.equal(sell[at('ask')],6000,'Resale target must not mutate collected prices');
   assert.equal(opportunities(data,{pricingMode:'joker',jokerSellFraction:2},NOW).length,0);
 });
