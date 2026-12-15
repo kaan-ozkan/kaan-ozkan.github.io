@@ -76,7 +76,8 @@ try {
     const match=/\/(\d+)\.json(?:\.gz)?$/.exec(new URL(route.request().url()).pathname);
     return match?responseFor(route,makeCollectedHistoryFixture(Number(match[1]),now)):route.fulfill({status:404,body:'unknown item'});
   });
-  await context.route('**/data/simulation-history.json*',route=>responseFor(route,makeSimulationHistoryFixture(now)));
+  let simulationHistory=makeSimulationHistoryFixture(now);
+  await context.route('**/data/simulation-history.json*',route=>responseFor(route,simulationHistory));
   const tinyPng=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+iWQAAAABJRU5ErkJggg==','base64');
   await context.route('**/data/icons/*',route=>route.fulfill({status:200,contentType:'image/png',body:tinyPng}));
   await context.route('https://auctionhouse.tk.gg/api/m/*/item/*',route=>{
@@ -245,6 +246,32 @@ try {
   await page.locator('#sim-run').click();
   await page.waitForFunction(()=>document.querySelector('.sim-run-summary')?.textContent.startsWith('This run: 1 max.'));
   assert.ok(await page.locator('#sim-results').getByText(/Purchase limits encountered/).isVisible());
+  // A failed replay must clear old numbers instead of making them look like
+  // the outcome of the newly edited inputs.
+  simulationHistory=makeSimulationHistoryFixture(now);
+  for(const item of Object.values(simulationHistory.byItem)) for(const market of Object.values(item.markets)) {
+    market.points=[market.points[0],market.points[7]];
+  }
+  await setControl(page,'sim-data-mode','replay');
+  await page.locator('#sim-run').click();
+  await page.waitForFunction(()=>document.querySelector('#sim-status').textContent.includes('two consecutive'));
+  assert.equal(await page.locator('.sim-result-card').count(),0,'Failed replay must not leave previous totals visible');
+  assert.equal(await page.locator('#sim-ledger tr[data-operation]').count(),0);
+  await setControl(page,'sim-data-mode','snapshot');
+  await setControl(page,'sim-start-gold',50);
+  await setControl(page,'sim-market-share',25);
+  await page.locator('#sim-run').click();
+  await page.waitForFunction(()=>document.querySelector('.sim-run-summary')?.textContent.includes('starting capital 50g'));
+  await page.waitForFunction(()=>document.querySelector('#sim-status').textContent.includes('completed'));
+  assert.ok(await page.locator('#sim-ledger tr[data-operation]').count()>0);
+  await setControl(page,'sim-market-share',0);
+  await page.locator('#sim-run').click();
+  await page.waitForFunction(()=>document.querySelector('#sim-status').textContent.includes('completed'));
+  assert.equal(await page.locator('#sim-ledger tr[data-operation]').count(),0,'Zero demand must produce a different worker result with no trades');
+  await setControl(page,'sim-market-share',25);
+  await page.locator('#sim-run').click();
+  await page.waitForFunction(()=>document.querySelector('#sim-status').textContent.includes('completed'));
+  assert.ok(await page.locator('#sim-ledger tr[data-operation]').count()>0,'Restoring demand must restore actual trade operations');
 
   // Desktop/mobile layout and original timer navigation remain usable.
   await page.locator('#arb-tab-opportunities').click();await page.locator('#arb-search').fill('');

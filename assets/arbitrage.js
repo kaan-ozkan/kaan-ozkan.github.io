@@ -1,7 +1,7 @@
-import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261215-colors2';
-import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261215-colors2';
-import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261215-colors2';
-import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261215-colors2';
+import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261215-replay3';
+import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261215-replay3';
+import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261215-replay3';
+import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261215-replay3';
 
 const $ = id => document.getElementById(id);
 const HOUR = 3600000;
@@ -209,7 +209,7 @@ function activateWorkspace() {
     const first = snapshot.history?.firstObservation;
     const last = Math.max(...MARKET_NAMES.map(name => snapshot.markets[name].snapshot));
     const coverage = Number.isFinite(first) ? Math.max(0, Math.floor((last - first) / HOUR)) : 0;
-    $('sim-data-note').textContent = `Collected replay currently spans about ${coverage}h. Replay uses only observed hourly coverage; choose a snapshot scenario for a longer fixed-price horizon. Sale proceeds remain unavailable for the selected mail delay after a modeled sale.`;
+    $('sim-data-note').textContent = `Recorded timestamps span about ${coverage}h; this may include missing hours. Replay requires consecutive hourly observations and uses only a continuous segment. Choose a snapshot scenario to plan a longer horizon. Sale proceeds remain unavailable for the selected mail delay after a modeled sale.`;
   }
   if (active()) load();
 }
@@ -411,7 +411,7 @@ async function refreshSavedRuns(selected) {
 async function runSimulation(event) {
   event.preventDefault(); if (!snapshot || simulationWorker) return;
   const input = { snapshot, startingCopper: Math.round(field('sim-start-gold') * 10000), hours: field('sim-hours'), waitHours: field('sim-wait-hours'), listingDurationHours: Number($('sim-duration').value), route: $('sim-route').value, marketShare: field('sim-market-share') / 100, maxPerItem: field('sim-max-item'), mode: $('sim-mode').value, dataMode: $('sim-data-mode').value, seed: field('sim-seed'), maxTrades: 1000, minBuyOrders: field('sim-buy-orders'), minSellOrders: field('sim-sell-orders') };
-  const request = ++simulationRequest; $('sim-run').disabled = true; $('sim-cancel').hidden = false; $('sim-status').textContent = 'Preparing the collected data. The simulation runs in a background worker…';
+  const request = ++simulationRequest; currentRun = null; $('sim-results').replaceChildren(); $('sim-ledger').replaceChildren(); $('sim-export').disabled = true; $('sim-saved-runs').value = ''; $('sim-status').className = 'arb-message'; $('sim-run').disabled = true; $('sim-cancel').hidden = false; $('sim-status').textContent = 'Preparing the collected data. The simulation runs in a background worker…';
   try {
     if (input.dataMode !== 'snapshot') {
       if (!historyForSimulation || historyForSimulationVersion !== snapshot.fingerprint) {
@@ -421,16 +421,18 @@ async function runSimulation(event) {
       input.history = historyForSimulation;
     }
     if (request !== simulationRequest) return;
-    const worker = new Worker('assets/simulation-worker.js?v=20261215-colors2', { type: 'module' }); simulationWorker = worker;
+    const worker = new Worker('assets/simulation-worker.js?v=20261215-replay3', { type: 'module' }); simulationWorker = worker;
     worker.onmessage = async ({ data }) => {
       if (request !== simulationRequest) return;
       worker.terminate(); simulationWorker = null; $('sim-run').disabled = false; $('sim-cancel').hidden = true;
-      if (data.error) { $('sim-status').textContent = data.error; return; }
+      if (data.error) { $('sim-status').className = 'arb-message error'; $('sim-status').textContent = data.error; return; }
       currentRun = { input: { ...input, snapshot: undefined, history: undefined }, result: data.result };
       ledgerLimit = 200; renderSimulation(currentRun);
       try {
         const record = await saveRun(currentRun);
+        if (request !== simulationRequest) return;
         await refreshSavedRuns(record?.id || '');
+        if (request !== simulationRequest) return;
         $('sim-status').textContent = `${data.result.dataMode === 'recorded-replay' ? 'Recorded-history replay' : 'Current-snapshot scenario'} completed in ${Math.round(data.elapsedMs)} ms. ${record ? 'Saved in this browser.' : 'Browser storage is unavailable; export the operations to keep this run.'}`;
       } catch { $('sim-status').textContent = 'Run completed. Browser storage is full or unavailable; export the operations to keep it.'; }
     };
@@ -442,7 +444,7 @@ async function runSimulation(event) {
 function renderSimulation(run) {
   const result = run.result, totals = result.totals, host = $('sim-results'); host.replaceChildren();
   const buys = result.operations.filter(op => op.type === 'buy');
-  host.append(create('p', 'sim-run-summary', `This run: ${formatCount(result.assumptions.maxPerItem)} max. unsold units/item · ${formatCount(buys.length)} purchases · largest purchase ${formatCount(Math.max(0, ...buys.map(op => op.quantity)))} units. Cash excludes unsold inventory and pending mail; total profit compares equity against starting capital.`));
+  host.append(create('p', 'sim-run-summary', `This run: ${formatCount(result.assumptions.maxPerItem)} max. unsold units/item · ${formatCount(buys.length)} purchases · largest purchase ${formatCount(Math.max(0, ...buys.map(op => op.quantity)))} units. Requested ${result.requestedHours ?? result.hours}h; ran ${result.hours}h. Route ${result.assumptions.route}; starting capital ${moneyText(totals.startingCopper)}; demand share ${formatEstimate(result.assumptions.marketShare * 100)}%; listing ${result.assumptions.listingDurationHours}h; mail delay ${result.assumptions.waitHours}h; ${result.mode} outcomes. Cash excludes unsold inventory and pending mail; total profit compares equity against starting capital.`));
   if (result.limits) host.append(create('p', 'arb-muted', `Purchase limits encountered: ${Object.entries(result.limits).map(([key, count]) => `${key === 'depositRisk' ? 'deposit risk' : key}: ${formatCount(count)}`).join(' · ')}. Raising the inventory cap only helps when inventory is the binding limit.`));
   const grid = create('div', 'sim-results-grid');
   for (const [label, value, numeric] of [['Spendable cash', totals.cashCopper], ['Conservative equity', totals.finalEquityCopper], ['Realized profit / loss', totals.realizedProfitCopper], ['Total scenario profit / loss', totals.netProfitCopper], ['Unsold inventory value', totals.inventoryValueCopper], ['Deposits still reserved', totals.depositsHeldCopper], ['Pending sale proceeds', totals.pendingProceedsCopper], ['Pending deposit refunds', totals.pendingDepositCopper], ['AH fees paid', totals.feesCopper], ['Deposits forfeited', totals.depositLostCopper], ['Estimated units sold', totals.unitsSold, true], ['Unsold units', totals.unsoldUnits, true]]) {

@@ -1,5 +1,5 @@
 import { ROUTES, MARKET_NAMES, getMarketIndex, opportunities, filterRows, sortRows,
-  estimateDeposit, salesPerDay, assessPrice, acquisitionCost, median } from './arbitrage-model.js?v=20261215-colors2';
+  estimateDeposit, salesPerDay, assessPrice, acquisitionCost, median } from './arbitrage-model.js?v=20261215-replay3';
 
 const HOUR = 3600000;
 const finite = value => typeof value === 'number' && Number.isFinite(value);
@@ -116,13 +116,40 @@ function validatedOptions(input) {
   return result;
 }
 
+/** A span between timestamps is not continuous replay coverage. Never turn
+ * missing collection hours into zero demand or fabricated auction expiries. */
+export function replayCoverage(history, snapshot, route = 'alliance-neutral') {
+  const [source, destination] = ROUTES[route] || ROUTES['alliance-neutral'];
+  const frames = replayFrames(history, snapshot);
+  const segments = [];
+  let segment = [];
+  for (const frame of frames) {
+    const usable = frame.snapshot.markets[source]?.rows.length && frame.snapshot.markets[destination]?.rows.length;
+    if (!usable || (segment.length && frame.time - segment.at(-1).time !== HOUR)) {
+      if (segment.length) segments.push(segment);
+      segment = [];
+    }
+    if (usable) segment.push(frame);
+  }
+  if (segment.length) segments.push(segment);
+  const selected = segments.sort((a, b) => b.length - a.length || b.at(-1).time - a.at(-1).time)[0] || [];
+  return { frames: selected.length >= 2 ? selected : [], observations: frames.length,
+    spanHours: frames.length ? (frames.at(-1).time - frames[0].time) / HOUR : 0,
+    continuousHours: Math.max(0, selected.length - 1),
+    excludedObservations: frames.length - (selected.length >= 2 ? selected.length : 0) };
+}
+
 /** A conservative planning scenario, never a claim of actual fills or profit. */
 export function simulateTrades(input) {
   const options = validatedOptions(input);
-  const frames = replayFrames(input.history, input.snapshot);
+  const coverage = replayCoverage(input.history, input.snapshot, options.route);
+  const frames = coverage.frames;
   const warnings = [];
   const useReplay = options.dataMode !== 'snapshot' && frames.length >= 2 && frames.at(-1).time > frames[0].time;
-  if (options.dataMode === 'replay' && !useReplay) throw new Error('At least two distinct recorded hourly observations are required for replay.');
+  const insufficient = `Replay needs at least two consecutive hourly observations for this route. ${coverage.observations} observations span ${coverage.spanHours}h, but there are ${coverage.continuousHours} consecutive usable hours. Choose Current snapshot scenario or collect consecutive hours; missing hours cannot be treated as zero sales.`;
+  if (options.dataMode === 'replay' && !useReplay) throw new Error(insufficient);
+  if (options.dataMode === 'auto' && !useReplay) warnings.push(insufficient + ' Automatic mode used a current-snapshot scenario.');
+  if (useReplay && coverage.excludedObservations) warnings.push(`Replay uses the longest continuous hourly segment; ${coverage.excludedObservations} observations outside it were excluded to avoid crossing missing hours.`);
   const dataMode = useReplay ? 'recorded-replay' : 'snapshot-scenario';
   if (!useReplay) warnings.push('A frozen current snapshot drives this scenario. It is not a historical backtest; prices and estimated market demand are held constant, and source stock is not replenished.');
   if (useReplay && input.history?.selection) warnings.push('Replay covers a currently selected item universe, which introduces selection/survivorship bias; it is not an exhaustive historical backtest.');
@@ -359,6 +386,7 @@ export function simulateTrades(input) {
   }));
   return {
     schemaVersion: 1, mode: options.mode, dataMode, hours, requestedHours: options.hours,
+    coverage: { observations: coverage.observations, spanHours: coverage.spanHours, continuousHours: coverage.continuousHours, excludedObservations: coverage.excludedObservations },
     startTime, endTime: startTime + hours * HOUR, totals, operations, equityCurve: curve, inventory, limits,
     assumptions: {
       route: options.route, marketShare: options.marketShare, maxPerItem: options.maxPerItem,

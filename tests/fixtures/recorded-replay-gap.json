@@ -1,0 +1,878 @@
+{
+  "source": "Public collected EU Normal data, downloaded 2026-12-15",
+  "snapshot": {
+    "schemaVersion": 1,
+    "region": "EU",
+    "ruleset": "Normal",
+    "fetchedAt": "2026-12-15T05:50:00Z",
+    "fingerprint": "cfdf5d269f10aea7",
+    "retentionDays": 7,
+    "staleAfterHours": 3,
+    "fields": [
+      "ask",
+      "ask2",
+      "listed",
+      "listings",
+      "depth5",
+      "median",
+      "vol24",
+      "sure24",
+      "flowHours",
+      "lastSoldT",
+      "lastSoldP",
+      "added24",
+      "cancelled24",
+      "expired24",
+      "avgListed24",
+      "open24",
+      "open7d",
+      "hi24",
+      "lo24",
+      "soldHour",
+      "listedDelta",
+      "unitsDelta"
+    ],
+    "source": {
+      "name": "AuctionHouse",
+      "url": "https://auctionhouse.tk.gg",
+      "sales": "Provider-inferred units, not confirmed transactions"
+    },
+    "capabilities": {
+      "individualAuctions": false,
+      "auctionExpiry": false,
+      "priceLevelBooksOnDemand": true
+    },
+    "items": {
+      "2447": {
+        "name": "Peacebloom",
+        "category": "Trade Goods",
+        "quality": "COMMON",
+        "nonCommodity": false,
+        "vendorCopper": 10,
+        "vendorBuyCopper": 40,
+        "icon": "https://render.worldofwarcraft.com/forever-us/icons/56/133939.jpg",
+        "subcategory": "Herb",
+        "itemLevel": 5,
+        "lastSeen": 1797311007000,
+        "iconPath": "data/icons/ab76a7e96dbc16c26bac525f.jpg"
+      },
+      "4592": {
+        "name": "Longjaw Mud Snapper",
+        "category": "Consumable",
+        "quality": "COMMON",
+        "nonCommodity": false,
+        "vendorCopper": 1,
+        "vendorBuyCopper": 20,
+        "icon": "https://render.worldofwarcraft.com/forever-us/icons/56/133918.jpg",
+        "subcategory": "Food & Drink",
+        "itemLevel": 15,
+        "lastSeen": 1797311007000,
+        "iconPath": "data/icons/c979e8f4b372c9728de042ed.jpg"
+      },
+      "11754": {
+        "name": "Black Diamond",
+        "category": "Quest",
+        "quality": "UNCOMMON",
+        "nonCommodity": false,
+        "vendorCopper": 0,
+        "vendorBuyCopper": 0,
+        "icon": "https://render.worldofwarcraft.com/forever-us/icons/56/134071.jpg",
+        "subcategory": "Quest",
+        "itemLevel": 1,
+        "lastSeen": 1797311007000,
+        "iconPath": "data/icons/62c9523bff4f01ee0c43566a.jpg"
+      }
+    },
+    "markets": {
+      "alliance": {
+        "key": "eu-2-111",
+        "house": 111,
+        "label": "Alliance",
+        "fee": 0.05,
+        "snapshot": 1797311014000,
+        "rows": [
+          [
+            2447,
+            57,
+            58,
+            4283,
+            206,
+            613,
+            68,
+            32336,
+            22981,
+            24,
+            1797311014000,
+            56,
+            53915,
+            7269,
+            17640,
+            10195,
+            54,
+            61,
+            120,
+            40,
+            277,
+            -91,
+            -3103
+          ],
+          [
+            4592,
+            13,
+            15,
+            1938,
+            54,
+            1034,
+            13,
+            3929,
+            1326,
+            24,
+            1797311014000,
+            13,
+            18409,
+            3369,
+            10219,
+            3352,
+            89,
+            12,
+            90,
+            7,
+            125,
+            -1,
+            -158
+          ],
+          [
+            11754,
+            9,
+            10,
+            6033,
+            325,
+            43,
+            65,
+            3205,
+            926,
+            24,
+            1797296623000,
+            28,
+            14947,
+            2983,
+            9189,
+            6095,
+            96,
+            10,
+            96,
+            9,
+            0,
+            5,
+            -75
+          ]
+        ],
+        "auctionCount": 269783,
+        "unitCount": 2712688,
+        "sourceItemCount": 7465,
+        "coverageHours": 24,
+        "previousSnapshot": 1797307415000,
+        "historyStats": {}
+      },
+      "horde": {
+        "key": "eu-2-114",
+        "house": 114,
+        "label": "Horde",
+        "fee": 0.05,
+        "snapshot": 1797311013000,
+        "rows": [
+          [
+            2447,
+            39,
+            40,
+            17335,
+            237,
+            84,
+            62,
+            17127,
+            9257,
+            24,
+            1797311013000,
+            36,
+            69001,
+            14424,
+            25706,
+            17062,
+            38,
+            58,
+            148,
+            24,
+            457,
+            -77,
+            -827
+          ],
+          [
+            4592,
+            10,
+            11,
+            1978,
+            49,
+            246,
+            15,
+            6988,
+            2402,
+            24,
+            1797311013000,
+            11,
+            16828,
+            2400,
+            7167,
+            2707,
+            11,
+            12,
+            33,
+            9,
+            202,
+            -6,
+            -253
+          ],
+          [
+            11754,
+            6200,
+            7500,
+            1088,
+            239,
+            47,
+            8884,
+            9670,
+            736,
+            24,
+            1797300218000,
+            64,
+            24347,
+            8220,
+            11145,
+            5407,
+            40,
+            20,
+            8849,
+            1,
+            0,
+            35,
+            120
+          ]
+        ],
+        "auctionCount": 263388,
+        "unitCount": 3163950,
+        "sourceItemCount": 7341,
+        "coverageHours": 24,
+        "previousSnapshot": 1797307414000,
+        "historyStats": {}
+      },
+      "neutral": {
+        "key": "eu-2-117",
+        "house": 117,
+        "label": "Blackwater",
+        "fee": 0.15,
+        "snapshot": 1797311007000,
+        "rows": [
+          [
+            2447,
+            480,
+            494,
+            690,
+            31,
+            175,
+            1900,
+            1148,
+            258,
+            24,
+            1797300208000,
+            489,
+            2633,
+            251,
+            1252,
+            558,
+            114,
+            72,
+            499,
+            50,
+            0,
+            4,
+            64
+          ],
+          [
+            4592,
+            250,
+            345,
+            721,
+            15,
+            221,
+            348,
+            747,
+            53,
+            24,
+            1797311007000,
+            250,
+            2066,
+            387,
+            471,
+            350,
+            50,
+            53,
+            50000,
+            20,
+            3,
+            -6,
+            -57
+          ],
+          [
+            11754,
+            2780,
+            3080,
+            279,
+            111,
+            23,
+            3400,
+            137,
+            0,
+            24,
+            1797257010000,
+            26,
+            857,
+            24,
+            570,
+            236,
+            21,
+            80,
+            10000,
+            19,
+            0,
+            -12,
+            -26
+          ]
+        ],
+        "auctionCount": 46561,
+        "unitCount": 495461,
+        "sourceItemCount": 4943,
+        "coverageHours": 24,
+        "previousSnapshot": 1797307407000,
+        "historyStats": {}
+      }
+    },
+    "warnings": [],
+    "history": {
+      "baseUrl": "data/history/",
+      "simulationUrl": "data/simulation-history.json",
+      "retentionDays": 7,
+      "hourlyHours": 24,
+      "firstObservation": 1797307407000,
+      "pointCount": 39569,
+      "source": "Locally collected snapshots; older observations are daily summaries"
+    },
+    "catalog": {
+      "url": "data/catalog.json",
+      "iconBaseUrl": "data/icons/",
+      "items": 7753,
+      "cachedItems": 7401,
+      "uniqueIcons": 2003
+    },
+    "storage": {
+      "rowsPerSnapshot": 19749,
+      "distinctItems": 7753,
+      "jsonBytes": 6991955,
+      "gzipBytes": 629449,
+      "stateGzipBytes": 1116696,
+      "sevenDayBytes": 105747432,
+      "thirtyDayBytes": 453203280,
+      "historyCheckpointBytes": 505435,
+      "iconBytes": 4722500,
+      "historyFiles": 7753,
+      "historyJsonBytes": 6139940,
+      "simulationItems": 200
+    }
+  },
+  "history": {
+    "schemaVersion": 1,
+    "source": "collected",
+    "generatedAt": "2026-12-15T12:22:21Z",
+    "selection": {
+      "method": "Currently most liquid items by combined provider-inferred 24h units",
+      "limit": 200,
+      "eligibleItems": 6643,
+      "totalItems": 7829,
+      "selectionBias": "Current liquidity selection; not an exhaustive historical universe"
+    },
+    "byItem": {
+      "2447": {
+        "schemaVersion": 1,
+        "itemId": 2447,
+        "fields": [
+          "ask",
+          "median",
+          "listed",
+          "listings",
+          "soldHour",
+          "vol24",
+          "sure24",
+          "flowHours",
+          "depth5"
+        ],
+        "dailyFields": [
+          "open",
+          "high",
+          "low",
+          "close",
+          "soldUnits",
+          "salesCoverageHours",
+          "priceSamples",
+          "sureUnits",
+          "periodStart"
+        ],
+        "source": "collected",
+        "markets": {
+          "alliance": {
+            "key": "eu-2-111",
+            "points": [
+              [
+                1797311014000,
+                57,
+                68,
+                4283,
+                206,
+                277,
+                32336,
+                22981,
+                24,
+                null
+              ],
+              [
+                1797336219000,
+                46,
+                67,
+                15019,
+                245,
+                699,
+                29740,
+                23554,
+                24,
+                926
+              ]
+            ],
+            "daily": [
+              [
+                1797336219000,
+                57,
+                57,
+                46,
+                46,
+                976,
+                2,
+                2,
+                null,
+                1797292800000
+              ]
+            ]
+          },
+          "horde": {
+            "key": "eu-2-114",
+            "points": [
+              [
+                1797311013000,
+                39,
+                62,
+                17335,
+                237,
+                457,
+                17127,
+                9257,
+                24,
+                null
+              ],
+              [
+                1797336218000,
+                40,
+                52,
+                12413,
+                254,
+                381,
+                16512,
+                10410,
+                24,
+                77
+              ]
+            ],
+            "daily": [
+              [
+                1797336218000,
+                39,
+                40,
+                39,
+                40,
+                838,
+                2,
+                2,
+                null,
+                1797292800000
+              ]
+            ]
+          },
+          "neutral": {
+            "key": "eu-2-117",
+            "points": [
+              [
+                1797311007000,
+                480,
+                1900,
+                690,
+                31,
+                0,
+                1148,
+                258,
+                24,
+                null
+              ],
+              [
+                1797336208000,
+                150,
+                360,
+                895,
+                67,
+                40,
+                1171,
+                200,
+                24,
+                15
+              ]
+            ],
+            "daily": [
+              [
+                1797336208000,
+                480,
+                480,
+                150,
+                150,
+                40,
+                2,
+                2,
+                null,
+                1797292800000
+              ]
+            ]
+          }
+        }
+      },
+      "4592": {
+        "schemaVersion": 1,
+        "itemId": 4592,
+        "fields": [
+          "ask",
+          "median",
+          "listed",
+          "listings",
+          "soldHour",
+          "vol24",
+          "sure24",
+          "flowHours",
+          "depth5"
+        ],
+        "dailyFields": [
+          "open",
+          "high",
+          "low",
+          "close",
+          "soldUnits",
+          "salesCoverageHours",
+          "priceSamples",
+          "sureUnits",
+          "periodStart"
+        ],
+        "source": "collected",
+        "markets": {
+          "alliance": {
+            "key": "eu-2-111",
+            "points": [
+              [
+                1797311014000,
+                13,
+                13,
+                1938,
+                54,
+                125,
+                3929,
+                1326,
+                24,
+                null
+              ],
+              [
+                1797336219000,
+                14,
+                18,
+                525,
+                16,
+                163,
+                4697,
+                1135,
+                24,
+                20
+              ]
+            ],
+            "daily": [
+              [
+                1797336219000,
+                13,
+                14,
+                13,
+                14,
+                288,
+                2,
+                2,
+                null,
+                1797292800000
+              ]
+            ]
+          },
+          "horde": {
+            "key": "eu-2-114",
+            "points": [
+              [
+                1797311013000,
+                10,
+                15,
+                1978,
+                49,
+                202,
+                6988,
+                2402,
+                24,
+                null
+              ],
+              [
+                1797336218000,
+                11,
+                13,
+                1577,
+                41,
+                517,
+                7014,
+                3477,
+                24,
+                205
+              ]
+            ],
+            "daily": [
+              [
+                1797336218000,
+                10,
+                11,
+                10,
+                11,
+                719,
+                2,
+                2,
+                null,
+                1797292800000
+              ]
+            ]
+          },
+          "neutral": {
+            "key": "eu-2-117",
+            "points": [
+              [
+                1797311007000,
+                250,
+                348,
+                721,
+                15,
+                3,
+                747,
+                53,
+                24,
+                null
+              ],
+              [
+                1797336208000,
+                295,
+                299,
+                811,
+                15,
+                10,
+                829,
+                171,
+                24,
+                577
+              ]
+            ],
+            "daily": [
+              [
+                1797336208000,
+                250,
+                295,
+                250,
+                295,
+                13,
+                2,
+                2,
+                null,
+                1797292800000
+              ]
+            ]
+          }
+        }
+      },
+      "11754": {
+        "schemaVersion": 1,
+        "itemId": 11754,
+        "fields": [
+          "ask",
+          "median",
+          "listed",
+          "listings",
+          "soldHour",
+          "vol24",
+          "sure24",
+          "flowHours",
+          "depth5"
+        ],
+        "dailyFields": [
+          "open",
+          "high",
+          "low",
+          "close",
+          "soldUnits",
+          "salesCoverageHours",
+          "priceSamples",
+          "sureUnits",
+          "periodStart"
+        ],
+        "source": "collected",
+        "markets": {
+          "alliance": {
+            "key": "eu-2-111",
+            "points": [
+              [
+                1797311014000,
+                9,
+                65,
+                6033,
+                325,
+                0,
+                3205,
+                926,
+                24,
+                null
+              ],
+              [
+                1797336219000,
+                5,
+                47,
+                4230,
+                349,
+                5,
+                3449,
+                951,
+                24,
+                5
+              ]
+            ],
+            "daily": [
+              [
+                1797336219000,
+                9,
+                9,
+                5,
+                5,
+                5,
+                2,
+                2,
+                null,
+                1797292800000
+              ]
+            ]
+          },
+          "horde": {
+            "key": "eu-2-114",
+            "points": [
+              [
+                1797311013000,
+                6200,
+                8884,
+                1088,
+                239,
+                0,
+                9670,
+                736,
+                24,
+                null
+              ],
+              [
+                1797336218000,
+                399,
+                899,
+                4956,
+                428,
+                612,
+                9548,
+                614,
+                24,
+                1598
+              ]
+            ],
+            "daily": [
+              [
+                1797336218000,
+                6200,
+                6200,
+                399,
+                399,
+                612,
+                2,
+                2,
+                null,
+                1797292800000
+              ]
+            ]
+          },
+          "neutral": {
+            "key": "eu-2-117",
+            "points": [
+              [
+                1797311007000,
+                2780,
+                3400,
+                279,
+                111,
+                0,
+                137,
+                0,
+                24,
+                null
+              ],
+              [
+                1797336208000,
+                2209,
+                2700,
+                227,
+                83,
+                0,
+                134,
+                0,
+                24,
+                12
+              ]
+            ],
+            "daily": [
+              [
+                1797336208000,
+                2780,
+                2780,
+                2209,
+                2209,
+                0,
+                2,
+                2,
+                null,
+                1797292800000
+              ]
+            ]
+          }
+        }
+      }
+    }
+  }
+}

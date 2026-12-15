@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {simulateTrades,replayFrames} from '../assets/simulation.js';
+import {readFileSync} from 'node:fs';
+import {simulateTrades,replayFrames,replayCoverage} from '../assets/simulation.js';
+import {runSimulationDiagnostic} from './simulation-diagnostic.mjs';
 
 const HOUR=3600000, NOW=Date.UTC(2026,11,15,8);
 const fields=['ask','listed','listings','depth5','vol24','flowHours','lastSoldP','lastSoldT','sure24','avgListed24','soldHour'];
@@ -124,7 +126,52 @@ test('replay shortens to actual coverage and requires distinct recorded hours',(
   const result=run({history:[fixture(),fixture({stamp:NOW+HOUR})],dataMode:'replay',hours:24});
   assert.equal(result.hours,1); assert.equal(result.requestedHours,24);
   assert.ok(result.warnings.some(w=>w.includes('shortened')));
-  assert.throws(()=>run({history:[fixture()],dataMode:'replay'}),/two distinct/);
+  assert.throws(()=>run({history:[fixture()],dataMode:'replay'}),/two consecutive/);
+});
+
+test('seven-hour collection gap cannot silently generate zero-sale expiry losses',()=>{
+  const history=[fixture(),fixture({stamp:NOW+7*HOUR})];
+  assert.equal(replayCoverage(history,fixture()).continuousHours,0);
+  assert.throws(()=>run({history,dataMode:'replay',hours:24}),/2 observations span 7h/);
+  const auto=run({history,dataMode:'auto',hours:24});
+  assert.equal(auto.dataMode,'snapshot-scenario');
+  assert.ok(auto.warnings.some(w=>w.includes('Automatic mode used')));
+  assert.ok(auto.totals.unitsSold>0);
+});
+
+test('actual published history reproducing the 48-purchase zero-sale report is blocked',()=>{
+  const {snapshot,history}=JSON.parse(readFileSync(new URL('./fixtures/recorded-replay-gap.json',import.meta.url)));
+  const input={snapshot,history,startingCopper:600000,hours:24,maxPerItem:100,minBuyOrders:3,minSellOrders:3};
+  assert.throws(()=>simulateTrades({...input,dataMode:'replay'}),/2 observations span 7h, but there are 0 consecutive/);
+  const automatic=simulateTrades({...input,dataMode:'auto'});
+  assert.equal(automatic.dataMode,'snapshot-scenario');
+  assert.ok(automatic.totals.unitsSold>0,'Planning must not inherit missing-hour replay demand');
+});
+
+test('replay selects a continuous segment rather than trading across a gap',()=>{
+  const history=[fixture(),fixture({stamp:NOW+7*HOUR}),fixture({stamp:NOW+8*HOUR}),fixture({stamp:NOW+9*HOUR})];
+  const result=run({history,dataMode:'replay',hours:24});
+  assert.equal(result.startTime,NOW+7*HOUR);
+  assert.equal(result.hours,2);
+  assert.equal(result.requestedHours,24);
+  assert.equal(result.coverage.excludedObservations,1);
+  assert.ok(result.totals.unitsSold>0);
+});
+
+test('diagnostic sweep proves controls affect actual operations, not just echoed settings',()=>{
+  const snapshot=fixture({stock:1000,daily:2400,vendor:100});
+  const base={snapshot,startingCopper:1000000,hours:6,maxPerItem:10,marketShare:.5,maxCapitalFraction:1,dataMode:'snapshot'};
+  const cases=[['baseline',{}],['cap',{maxPerItem:1}],['capital',{startingCopper:11000}],
+    ['demand',{marketShare:0}],['hours',{hours:1}],['delay',{waitHours:6}],
+    ['route',{route:'neutral-alliance'}],['duration',{listingDurationHours:24}],
+    ['orders',{minBuyOrders:100}]];
+  const report=runSimulationDiagnostic(base,cases);
+  assert.ok(report.every(row=>row.status==='completed'));
+  for(const row of report.slice(1)) assert.notEqual(row.fingerprint,report[0].fingerprint,`${row.label} must change operations in this fixture`);
+  assert.deepEqual(runSimulationDiagnostic(base,cases),report,'Repeating identical deterministic inputs must reproduce results');
+  const stochastic=runSimulationDiagnostic({...base,marketShare:.013},[
+    ['expected',{}],['seed1',{mode:'seeded',seed:1}],['seed2',{mode:'seeded',seed:2}]]);
+  assert.equal(new Set(stochastic.map(row=>row.fingerprint)).size,3,'Unsaturated demand must respond to outcome mode and random seed');
 });
 test('per-item histories create frames without future backfill',()=>{
   const history={selection:{limit:1},byItem:{1:{fields:['ask','listed','listings','soldHour','vol24','sure24','flowHours'],markets:{
