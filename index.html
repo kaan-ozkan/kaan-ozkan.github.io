@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Cem Manit / Ballin 3 / Arbitrage</title>
-  <link rel="stylesheet" href="assets/arbitrage.css?v=20261215-joker5" />
+  <link rel="stylesheet" href="assets/arbitrage.css?v=20261215-margin6" />
   <style>
     :root {
       --bg-1: #09030f;
@@ -473,7 +473,7 @@
         <div id="arb-filter-area">
           <form class="arb-filters" id="arb-filters" aria-label="Market filters">
             <label>Route<select id="arb-route"><option value="alliance-neutral">Alliance → Blackwater</option><option value="horde-neutral">Horde → Blackwater</option><option value="neutral-alliance">Blackwater → Alliance</option><option value="neutral-horde">Blackwater → Horde</option></select></label>
-            <label>Min. net <span class="label-unit">gold / unit</span><input id="arb-profit" type="number" min="0" step="0.1" value="0.1" /></label>
+            <label>Min. net <span class="label-unit">gold / unit</span><input id="arb-profit" type="number" min="0" step="0.0001" value="0" /></label>
             <label>Min. ROI <span class="label-unit">%</span><input id="arb-roi" type="number" min="0" step="1" value="5" /></label>
             <label>Buy orders ≥<input id="arb-buy-orders" type="number" min="0" step="1" value="3" /></label>
             <label>Sell orders ≥<input id="arb-sell-orders" type="number" min="0" step="1" value="3" /></label>
@@ -665,7 +665,7 @@
       document.dispatchEvent(new CustomEvent('tabchange', { detail: { tab: tabName } }));
       updateAllTimers();
       if (tabName === 'arbitrage' && !arbitrageBoot) {
-        arbitrageBoot = import('./assets/arbitrage.js?v=20261215-joker5').catch((error) => {
+        arbitrageBoot = import('./assets/arbitrage.js?v=20261215-margin6').catch((error) => {
           document.getElementById('arb-status').textContent = 'Unable to load the auction workspace. Refresh the page to retry.';
           console.error(error);
           arbitrageBoot = null;

@@ -1,7 +1,7 @@
-import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261215-joker5';
-import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261215-joker5';
-import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261215-joker5';
-import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261215-joker5';
+import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261215-margin6';
+import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261215-margin6';
+import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261215-margin6';
+import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261215-margin6';
 
 const $ = id => document.getElementById(id);
 const HOUR = 3600000;
@@ -452,7 +452,7 @@ async function runSimulation(event) {
       input.history = historyForSimulation;
     }
     if (request !== simulationRequest) return;
-    const worker = new Worker('assets/simulation-worker.js?v=20261215-joker5', { type: 'module' }); simulationWorker = worker;
+    const worker = new Worker('assets/simulation-worker.js?v=20261215-margin6', { type: 'module' }); simulationWorker = worker;
     worker.onmessage = async ({ data }) => {
       if (request !== simulationRequest) return;
       worker.terminate(); simulationWorker = null; $('sim-run').disabled = false; $('sim-cancel').hidden = true;
@@ -539,7 +539,7 @@ for (const button of document.querySelectorAll('[data-sort],[data-market-sort]')
 for (const button of document.querySelectorAll('[data-preset]')) button.addEventListener('click', () => {
   const joker = button.dataset.preset === 'joker', wide = button.dataset.preset === 'wide', liquid = button.dataset.preset === 'liquid';
   pricingMode = joker ? 'joker' : 'conservative';
-  for (const [id, value] of [['arb-buy-orders', joker ? 1 : wide ? 0 : liquid ? 10 : 3], ['arb-sell-orders', joker ? 1 : wide ? 0 : liquid ? 10 : 3], ['arb-volume', wide || joker ? 0 : liquid ? 20 : 1], ['arb-profit', wide || joker ? 0 : .1], ['arb-roi', wide || joker ? 0 : 5], ['arb-max-supply', liquid ? 14 : ''], ['arb-confidence', '']]) $(id).value = value;
+  for (const [id, value] of [['arb-buy-orders', joker ? 1 : wide ? 0 : liquid ? 10 : 3], ['arb-sell-orders', joker ? 1 : wide ? 0 : liquid ? 10 : 3], ['arb-volume', wide || joker ? 0 : liquid ? 20 : 1], ['arb-profit', 0], ['arb-roi', wide || joker ? 0 : 5], ['arb-max-supply', liquid ? 14 : ''], ['arb-confidence', '']]) $(id).value = value;
   $('arb-quiet').checked = !wide && !joker; $('arb-hide-suspicious').checked = !joker; $('arb-vendor-only').checked = false;
   $('arb-sort').querySelector('option[value="score"]').textContent = joker ? 'Spread × estimated demand' : 'Risk-adjusted score';
   sort = 'score'; direction = -1; $('arb-sort').value = sort;
