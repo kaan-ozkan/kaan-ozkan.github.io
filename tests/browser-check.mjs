@@ -60,7 +60,7 @@ async function responseFor(route,data) {
 
 try {
   await waitForServer();
-  browser=await chromium.launch({executablePath,headless:true});
+  browser=await chromium.launch({executablePath,headless:true,ignoreDefaultArgs:['--hide-scrollbars']});
   const context=await browser.newContext({viewport:{width:1440,height:1000},acceptDownloads:true});
   const now=Date.now();
   let latest=makeWorkspaceFixture(now-74*60000), latestRequests=0, statusRequests=0, missingData=false;
@@ -78,6 +78,7 @@ try {
       markets:Object.fromEntries(Object.entries(latest.markets).map(([name,market])=>[name,market.snapshot]))});
   });
   await context.route('**/data/catalog.json*',route=>responseFor(route,{schemaVersion:1,items:latest.items}));
+  await context.route('https://chatgpt.com/**',route=>route.fulfill({contentType:'text/html',body:'<title>Controlled ChatGPT launch</title><p>No message sent.</p>'}));
   await context.route('**/data/history/*',route=>{
     const match=/\/(\d+)\.json(?:\.gz)?$/.exec(new URL(route.request().url()).pathname);
     return match?responseFor(route,makeCollectedHistoryFixture(Number(match[1]),now)):route.fulfill({status:404,body:'unknown item'});
@@ -142,6 +143,8 @@ try {
   assert.ok(await page.locator('#arb-rows .coin-copper').count()>0);
   assert.ok(await page.locator('#arb-rows .money[aria-label]').count()>0);
   assert.ok(!(await page.locator('#arb-rows .money').allTextContents()).some(text=>text.includes('0.6658')),'Prices should use coin units, not decimal gold');
+  const edge=await page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,color:getComputedStyle(document.documentElement).scrollbarColor,background:getComputedStyle(document.documentElement).backgroundColor}));
+  assert.ok(edge.scroll<=edge.width+1);assert.notEqual(edge.color,'auto');assert.notEqual(edge.background,'rgba(0, 0, 0, 0)','Native page scrollbar must not expose the white browser canvas');
 
   // Inline history is lazy, stays in this list, and fetches longer ranges only
   // when requested. Changing the interval and reopening reuse cached history.
@@ -251,7 +254,33 @@ try {
   await setControl(page,'arb-depth-min',16);await expectIds(page,[],'#arb-market-rows');
   await setControl(page,'arb-depth-min',0);await setControl(page,'arb-depth-percent',5);await expectIds(page,[6358],'#arb-market-rows');
   await page.screenshot({path:'.local/market-depth-desktop.png'});
+  // The research UI is lazy and launches the user's real ChatGPT account with
+  // reviewed context; the test intercepts that destination and sends no message.
+  assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').some(entry=>entry.name.includes('item-research.js'))),false);
+  await oily.locator('[data-research-id="6358"]').click();
+  const research=page.locator('#arb-research-panel');await research.waitFor({state:'visible'});
+  await page.waitForFunction(()=>document.querySelector('#arb-research-panel [role="status"]')?.textContent.startsWith('Market context ready'));
+  await research.getByLabel('Ask about this item').fill('Does alchemy demand justify this flip?');
+  await setControl(page,'arb-route','neutral-alliance');
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Prepared research prompt"]')?.value.includes('Blackwater → Alliance'));
+  assert.match(await research.getByLabel('Prepared research prompt').inputValue(),/Selected destination AH cut: 5%/);
+  await setControl(page,'arb-route','alliance-neutral');
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Prepared research prompt"]')?.value.includes('Alliance → Blackwater'));
+  const prepared=await research.getByLabel('Prepared research prompt').inputValue();
+  assert.match(prepared,/400 total units listed/);assert.match(prepared,/exactly 10 units/);assert.match(prepared,/Search the web and cite links/);
+  const launch=research.getByRole('link',{name:'Open ChatGPT'});
+  assert.match(new URL(await launch.getAttribute('href')).searchParams.get('q')||'',/Does alchemy demand justify this flip\?/);
+  const popupEvent=page.waitForEvent('popup');await launch.click();const popup=await popupEvent;await popup.waitForLoadState('domcontentloaded');
+  assert.equal(new URL(popup.url()).origin,'https://chatgpt.com');await popup.close();
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('Clipboard denied for acceptance check');}}}));
+  await research.getByRole('button',{name:'Copy research prompt'}).click();
+  await page.waitForFunction(()=>document.querySelector('#arb-research-panel details').open);
+  assert.match(await research.locator('[role="status"]').innerText(),/Select and copy/);
+  await page.evaluate(()=>{delete navigator.clipboard;document.querySelector('#arb-research-panel details').open=false;});
+  await page.screenshot({path:'.local/research-desktop.png'});
   await page.setViewportSize({width:390,height:844});
+  assert.ok((await research.boundingBox()).width<=390);await page.screenshot({path:'.local/research-mobile.png'});
+  await research.getByLabel('Ask about this item').press('Escape');assert.equal(await research.isVisible(),false);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Comparison and depth controls must wrap on mobile');
   await page.screenshot({path:'.local/market-depth-mobile.png',fullPage:true});
   await page.setViewportSize({width:1440,height:1000});
@@ -314,6 +343,12 @@ try {
   await page.waitForSelector('#arb-view-item:not([hidden])');
   await page.waitForSelector('#arb-item-chart svg, #arb-item-chart canvas');
   assert.match(await page.locator('#arb-item-title').textContent(),/Stylish Black Shirt/);
+  await page.locator('#arb-item-research-action button').click();
+  await page.waitForFunction(()=>document.querySelector('#arb-research-panel h3')?.textContent==='Stylish Black Shirt');
+  assert.equal(await page.locator('#arb-research-panel [data-research-item]').count(),2);
+  await page.locator('#arb-research-panel [data-research-item="6358"]').click();
+  assert.equal(await page.locator('#arb-research-panel textarea').first().inputValue(),'Does alchemy demand justify this flip?');
+  await page.getByRole('button',{name:'Close item research'}).click();
   assert.ok(await page.locator('a[data-item-tab="3427"]').count()>0);
   for(const market of ['alliance','horde','neutral']) assert.ok(await page.locator(`#arb-view-item [data-market="${market}"]`).count()>0);
   assert.ok(await page.locator('#arb-search').isVisible());

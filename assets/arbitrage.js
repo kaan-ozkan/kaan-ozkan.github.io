@@ -1,9 +1,9 @@
-import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261216-depth8';
-import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261216-depth8';
-import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261216-depth8';
-import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261216-depth8';
-import { priceHistory } from './history-model.js?v=20261216-depth8';
-import { neutralGap, matchesNeutralGap, nearPriceDepth, meetsNearMinimum, sortNeutralGaps, validPriceBook } from './market-depth.js?v=20261216-depth8';
+import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261216-research9';
+import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261216-research9';
+import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261216-research9';
+import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261216-research9';
+import { priceHistory } from './history-model.js?v=20261216-research9';
+import { neutralGap, matchesNeutralGap, nearPriceDepth, meetsNearMinimum, sortNeutralGaps, validPriceBook } from './market-depth.js?v=20261216-research9';
 
 const $ = id => document.getElementById(id);
 const HOUR = 3600000;
@@ -19,6 +19,8 @@ let bookRevision = 0, bookRenderTimer, depthFilterTimer;
 let historyForSimulation, historyForSimulationVersion;
 let itemTabSignature = '';
 let resizeTimer, pricingMode = 'conservative', checkingPublication = false, publishedRevision = '', pageCheckedAt = 0;
+let researchLoader, researchPanel;
+const researchRequests = new Map();
 
 function create(tag, className, text) { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; }
 function cell(row, value, className = '') { const node = create('td', className); if (value instanceof Node) node.append(value); else node.textContent = value ?? '—'; row.append(node); return node; }
@@ -44,6 +46,56 @@ function itemLink(row, { small = false } = {}) {
   link.append(itemIcon(meta, small ? 22 : 28));
   const name = create('span', '', row.name || meta.name); name.append(create('small', '', `${meta.category} · #${row.id}`)); link.append(name);
   return link;
+}
+
+function researchButton(id = null) {
+  const button = create('button', 'arb-research-button'); button.type = 'button';
+  if (id) button.dataset.researchId = id;
+  button.setAttribute('aria-label', id ? `Research ${item(id).name} with ChatGPT` : 'Open item research');
+  button.title = 'Research with ChatGPT';
+  const logo = create('img'); logo.src = 'assets/chatgpt-mark.svg'; logo.width = 18; logo.height = 18; logo.alt = ''; logo.loading = 'lazy'; button.append(logo);
+  button.addEventListener('click', () => openItemResearch(id, button)); return button;
+}
+
+function researchContext(id, collected = null) {
+  const meta = item(id), route = ROUTES[$('arb-route').value], cutoff = Date.now() - 24 * HOUR;
+  const history = {}, askAt = collected?.fields?.indexOf('ask') ?? -1;
+  for (const name of MARKET_NAMES) history[name] = askAt < 0 ? [] : (collected.markets?.[name]?.points || []).filter(point => point[0] >= cutoff && point[0] <= Date.now()).map(point => [point[0], point[askAt + 1]]);
+  return { item: { id, name: meta.name, category: meta.category, vendorCopper: meta.vendorCopper, vendorBuyCopper: meta.vendorBuyCopper }, route,
+    costs: { fee: Math.min(.99, field('arb-fee') / 100), otherCopper: Math.round(field('arb-cost') * 10000), pricingMode, resalePercent: pricingMode === 'joker' ? Math.min(100, Math.max(1, field('arb-joker-target'))) : null }, history,
+    markets: Object.fromEntries(MARKET_NAMES.map(name => {
+      const stats = meta.markets[name], depth = depthFor(id, name), book = books.get(bookKey(id, name))?.data;
+      return [name, { snapshot: snapshot.markets[name].snapshot, ask: stats?.ask, reference: assessPrice(stats, meta, { snapshotTime: snapshot.markets[name].snapshot }).conservativePrice,
+        orders: stats?.listings, stock: stats?.listed, sales: salesPerDay(stats), depth: { ...depth, percent: Math.min(1000, field('arb-depth-percent')) },
+        levels: book?.book?.map(([price, units]) => [price, units]), moreLevels: book?.bookMore > 0 || book?.book?.length > 6,
+        url: `https://auctionhouse.tk.gg/m/${snapshot.markets[name].key}/${id}` }];
+    })) };
+}
+
+async function refreshResearchContext(id) {
+  const request = (researchRequests.get(id) || 0) + 1, version = snapshot.fingerprint;
+  researchRequests.set(id, request); let own = null;
+  const valid = () => researchRequests.get(id) === request && version === snapshot.fingerprint;
+  const collected = getCollectedHistory(id).then(data => { own = data; if (valid()) researchPanel.update(researchContext(id, own), true); });
+  await Promise.allSettled([collected, ...MARKET_NAMES.map(name => getDetail(name, id, 24))]);
+  if (valid()) researchPanel.update(researchContext(id, own));
+}
+
+function syncResearchSelection() {
+  if (!researchPanel?.isOpen || !researchPanel.selectedItemId) return;
+  const id = researchPanel.selectedItemId; researchPanel.update(researchContext(id), true); refreshResearchContext(id);
+}
+
+async function openItemResearch(id = null, trigger = null) {
+  if (!snapshot) return;
+  try {
+    researchLoader ||= import('./item-research.js?v=20261216-research9');
+    const module = await researchLoader;
+    researchPanel ||= module.createResearchPanel({ onLayout: () => window.dispatchEvent(new Event('resize')), onItemSelect: syncResearchSelection });
+    const selected = id || (view === 'item' ? selectedItem : null) || researchPanel.selectedItemId;
+    researchPanel.open(selected ? researchContext(selected) : null, trigger);
+    if (selected) refreshResearchContext(selected);
+  } catch { researchLoader = null; $('arb-status').textContent = 'Unable to load item research. Please try again.'; }
 }
 
 function bookKey(id, name, stamp = snapshot.markets[name].snapshot) { return `${snapshot.markets[name].key}/${stamp}/${id}`; }
@@ -126,7 +178,7 @@ function itemNameWithChart(value) {
     inlineHistories.set(key, state); button.closest('tr').after(state.row);
     button.setAttribute('aria-expanded', 'true'); button.textContent = '▴'; loadInlineHistory(state);
   });
-  host.append(itemLink(value), button); return host;
+  host.append(itemLink(value), button, researchButton(value.id)); return host;
 }
 
 function closeInlineHistory(state) {
@@ -149,7 +201,7 @@ function createInlineHistory(id, key, button) {
   const interval = select('Interval', [[1, 'Hourly'], [6, '6-hour close'], [24, 'Daily close']], 1, 'interval');
   const retry = create('button', 'arb-text-button', 'Retry history'); retry.type = 'button'; retry.hidden = true;
   const close = create('button', 'arb-text-button', 'Close chart'); close.type = 'button';
-  controls.append(retry, close); heading.append(title, controls);
+  controls.append(researchButton(id), retry, close); heading.append(title, controls);
   const depth = create('div', 'arb-inline-depth'), chart = create('div', 'arb-chart'), status = create('p', 'arb-muted'); status.setAttribute('role', 'status');
   panel.append(heading, depth, chart, status); container.append(panel);
   const state = { id, key, button, row, panel, depth, chart, status, retry, hours: 24, interval: 1, coverage: 0, request: 0, details: {}, own: null };
@@ -342,6 +394,7 @@ async function load(force = false) {
       searchIndex = Object.entries(catalog).map(([id, meta]) => ({ id: Number(id), name: meta.name || `Item #${id}`, lower: (meta.name || '').toLowerCase() }));
       clearCalculations(); renderItemTabs(); renderTables();
       if (view === 'item') showItem(selectedItem);
+    syncResearchSelection();
       $('sim-run').disabled = false;
     }
     renderOverview();
@@ -488,6 +541,7 @@ async function getCollectedHistory(id) {
 function renderItemSummary(id) {
   const meta = item(id), host = $('arb-item-identity'); host.className = 'arb-item-identity'; host.replaceChildren(itemIcon(meta, 44));
   const title = create('div'); title.append(create('h3', '', meta.name), create('p', '', `${meta.category} · Item #${id}${meta.itemLevel ? ` · Item level ${meta.itemLevel}` : ''}`)); title.querySelector('h3').id = 'arb-item-title'; host.append(title);
+  $('arb-item-research-action').replaceChildren(researchButton(id));
   const cards = document.createDocumentFragment();
   for (const name of MARKET_NAMES) {
     const stats = meta.markets[name], market = snapshot.markets[name];
@@ -616,7 +670,7 @@ async function runSimulation(event) {
       input.history = historyForSimulation;
     }
     if (request !== simulationRequest) return;
-    const worker = new Worker('assets/simulation-worker.js?v=20261216-depth8', { type: 'module' }); simulationWorker = worker;
+    const worker = new Worker('assets/simulation-worker.js?v=20261216-research9', { type: 'module' }); simulationWorker = worker;
     worker.onmessage = async ({ data }) => {
       if (request !== simulationRequest) return;
       worker.terminate(); simulationWorker = null; $('sim-run').disabled = false; $('sim-cancel').hidden = true;
@@ -693,7 +747,7 @@ document.addEventListener('keydown', event => { if (active() && event.key === '/
 $('arb-filters').addEventListener('submit', event => event.preventDefault());
 for (const id of ['arb-profit', 'arb-roi', 'arb-volume', 'arb-buy-orders', 'arb-sell-orders', 'arb-max-supply', 'arb-confidence', 'arb-hide-suspicious', 'arb-quiet', 'arb-vendor-only']) $(id).addEventListener('input', () => { page = 0; renderTables(); });
 for (const id of ['arb-depth-percent', 'arb-depth-min', 'arb-depth-scope', 'arb-depth-unchecked', 'arb-gap-direction', 'arb-gap-faction', 'arb-gap-min']) $(id).addEventListener('input', () => {
-  const apply = () => { page = 0; nearDepthCache.clear(); renderTables(); };
+  const apply = () => { page = 0; nearDepthCache.clear(); renderTables(); if (id === 'arb-depth-percent') syncResearchSelection(); };
   if (['arb-depth-percent', 'arb-depth-min', 'arb-gap-min'].includes(id)) { clearTimeout(depthFilterTimer); depthFilterTimer = setTimeout(apply, 120); }
   else apply();
 });
@@ -703,8 +757,8 @@ $('arb-gap-sort').addEventListener('change', () => {
   else { marketSort = `neutral-${faction}-gap`; marketDirection = order === 'discount' ? 1 : -1; }
   page = 0; lastRendered = ''; renderTables();
 });
-for (const id of ['arb-fee', 'arb-cost', 'arb-joker-target']) $(id).addEventListener('input', () => { page = 0; clearCalculations(); renderTables(); });
-$('arb-route').addEventListener('change', () => { if (snapshot) $('arb-fee').value = snapshot.markets[ROUTES[$('arb-route').value][1]].fee * 100; page = 0; clearCalculations(); renderTables(); });
+for (const id of ['arb-fee', 'arb-cost', 'arb-joker-target']) $(id).addEventListener('input', () => { page = 0; clearCalculations(); renderTables(); syncResearchSelection(); });
+$('arb-route').addEventListener('change', () => { if (snapshot) $('arb-fee').value = snapshot.markets[ROUTES[$('arb-route').value][1]].fee * 100; page = 0; clearCalculations(); renderTables(); syncResearchSelection(); });
 $('arb-sort').addEventListener('change', () => { sort = $('arb-sort').value; direction = ['name', 'supplyDays'].includes(sort) ? 1 : -1; page = 0; lastRendered = ''; renderTables(); });
 for (const button of document.querySelectorAll('[data-sort],[data-market-sort]')) button.addEventListener('click', () => {
   if (button.dataset.marketSort) $('arb-gap-sort').value = 'column';
@@ -720,7 +774,7 @@ for (const button of document.querySelectorAll('[data-preset]')) button.addEvent
   $('arb-sort').querySelector('option[value="score"]').textContent = joker ? 'Spread × estimated demand' : 'Risk-adjusted score';
   sort = 'score'; direction = -1; $('arb-sort').value = sort;
   for (const other of document.querySelectorAll('[data-preset]')) other.setAttribute('aria-pressed', String(other === button));
-  page = 0; clearCalculations(); renderTables();
+  page = 0; clearCalculations(); renderTables(); syncResearchSelection();
 });
 $('arb-prev').addEventListener('click', () => { page--; renderTables(); }); $('arb-next').addEventListener('click', () => { page++; renderTables(); });
 $('arb-page-size').addEventListener('change', () => { page = 0; lastRendered = ''; renderTables(); });
@@ -739,7 +793,7 @@ $('sim-cancel').addEventListener('click', () => { simulationRequest++; simulatio
 $('sim-saved-runs').addEventListener('change', () => { const record = runRecords.find(run => run.id === $('sim-saved-runs').value); $('sim-delete').disabled = !record; if (record) { currentRun = record; ledgerLimit = 200; renderSimulation(record); $('sim-status').textContent = `Saved run from ${formatTime(record.savedAt)}. Inputs and operations are stored locally in this browser.`; } });
 $('sim-delete').addEventListener('click', async () => { const id = $('sim-saved-runs').value; if (!id) return; try { await deleteRun(id); await refreshSavedRuns(''); $('sim-status').textContent = 'Saved run deleted from this browser. The displayed result remains available until replaced.'; } catch { $('sim-status').textContent = 'Unable to delete the saved run.'; } });
 $('sim-export').addEventListener('click', () => { if (currentRun) download(`forever-simulation-${Date.now()}.json`, JSON.stringify(currentRun, null, 2), 'application/json'); });
-document.addEventListener('tabchange', event => { if (event.detail.tab === 'arbitrage') activateWorkspace(); });
+document.addEventListener('tabchange', event => { if (event.detail.tab === 'arbitrage') activateWorkspace(); else researchPanel?.hide(); });
 document.addEventListener('visibilitychange', () => { if (active()) { renderOverview(); checkPublication(); } });
 window.addEventListener('focus', () => { if (active()) checkPublication(); });
 window.addEventListener('resize', () => {
@@ -755,5 +809,6 @@ window.addEventListener('resize', () => {
 });
 setInterval(() => { if (!active()) return; renderOverview(); checkPublication(); }, 60000);
 activateWorkspace();
+$('arb-research-action').append(researchButton());
 
 $('sim-form').addEventListener('input', () => { if (currentRun && !simulationWorker) $('sim-status').textContent = 'Settings changed. Press Run simulation to apply them; the results below still show the previous run.'; });

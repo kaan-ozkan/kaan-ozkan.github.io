@@ -1,4 +1,4 @@
-import { simulateTrades } from './simulation.js?v=20261216-depth8';
+import { simulateTrades } from './simulation.js?v=20261216-research9';
 self.onmessage = ({ data }) => {
   const start = performance.now();
   try { self.postMessage({ result: simulateTrades(data), elapsedMs: performance.now() - start }); }

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Mashi Vibin'</title>
-  <link rel="stylesheet" href="assets/arbitrage.css?v=20261216-depth8" />
+  <link rel="stylesheet" href="assets/arbitrage.css?v=20261216-research9" />
   <style>
     :root {
       --bg-1: #09030f;
@@ -27,6 +27,11 @@
 
     html {
       min-height: 100%;
+      background: #100c1c;
+      color-scheme: dark;
+      scrollbar-color: #77558c #100c1c;
+      scrollbar-width: thin;
+      scrollbar-gutter: stable;
     }
 
     body {
@@ -459,7 +464,7 @@
             <div class="arb-brand"><h2>Auction desk</h2><span>Forever · EU Normal</span></div>
             <form id="arb-search-form" class="arb-search" role="search"><label class="sr-only" for="arb-search">Search items by name or ID</label><input id="arb-search" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="arb-search-results" autocomplete="off" placeholder="Search any item or paste its ID…" /><kbd aria-hidden="true">/</kbd><div id="arb-search-results" class="arb-search-results" role="listbox" hidden></div></form>
             <span id="arb-freshness" class="arb-pill">Waiting for data</span>
-            <button id="arb-refresh" class="arb-button" type="button" title="Check the latest collected snapshot">Refresh</button>
+            <span id="arb-research-action"></span><button id="arb-refresh" class="arb-button" type="button" title="Check the latest collected snapshot">Refresh</button>
           </header>
           <nav id="arb-workspace-tabs" class="arb-workspace-tabs" role="tablist" aria-label="Auction workspace">
             <a id="arb-tab-opportunities" class="arb-subtab" role="tab" href="#arbitrage/opportunities" aria-controls="arb-view-opportunities">Opportunities</a>
@@ -512,7 +517,7 @@
         </section>
         <div id="arb-pagination" class="arb-pagination"><span id="arb-page-label"></span><div><label>Rows<select id="arb-page-size"><option>25</option><option selected>50</option><option>100</option></select></label><button id="arb-prev" class="arb-button" type="button" disabled>Previous</button><button id="arb-next" class="arb-button" type="button" disabled>Next</button></div></div>
         <section id="arb-view-item" class="arb-view" role="tabpanel" aria-label="Item details" hidden>
-          <div class="arb-item-heading"><div id="arb-item-identity"></div><button id="arb-copy-link" type="button" class="arb-button">Copy item link</button></div>
+          <div class="arb-item-heading"><div id="arb-item-identity"></div><div class="arb-item-actions"><span id="arb-item-research-action"></span><button id="arb-copy-link" type="button" class="arb-button">Copy item link</button></div></div>
           <div id="arb-item-markets" class="arb-item-markets"></div>
           <div id="arb-item-vendor" class="arb-vendor-strip"></div>
           <div class="arb-section-heading"><h3>Price history</h3><div class="arb-chart-controls"><label class="sr-only" for="arb-history-range">History range</label><select id="arb-history-range"><option value="24">24 hours</option><option value="168" selected>7 days</option><option value="720">30 days</option></select><label class="sr-only" for="arb-history-metric">Chart metric</label><select id="arb-history-metric"><option value="ask">Unit buyout</option><option value="vol24">Estimated units / day</option><option value="listed">Units listed</option><option value="listings">Orders listed</option></select><label class="arb-check"><input id="arb-provider-history" type="checkbox" checked /> Include provider history</label></div></div>
@@ -679,7 +684,7 @@
       document.dispatchEvent(new CustomEvent('tabchange', { detail: { tab: tabName } }));
       updateAllTimers();
       if (tabName === 'arbitrage' && !arbitrageBoot) {
-        arbitrageBoot = import('./assets/arbitrage.js?v=20261216-depth8').catch((error) => {
+        arbitrageBoot = import('./assets/arbitrage.js?v=20261216-research9').catch((error) => {
           document.getElementById('arb-status').textContent = 'Unable to load the auction workspace. Refresh the page to retry.';
           console.error(error);
           arbitrageBoot = null;
