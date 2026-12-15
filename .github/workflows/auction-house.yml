@@ -5,7 +5,7 @@ on:
     - cron: '27 * * * *'
   workflow_dispatch:
   push:
-    branches: [main, forever]
+    branches: [main]
     paths:
       - 'index*.html'
       - 'assets/**'
@@ -91,6 +91,7 @@ jobs:
           retention-days: 1
 
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: collect-and-build
     runs-on: ubuntu-latest
     timeout-minutes: 5

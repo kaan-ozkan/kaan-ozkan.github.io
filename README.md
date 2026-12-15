@@ -21,7 +21,7 @@ Open `http://localhost:8000/#arbitrage`. `_site/` and `.local/` are ignored by G
 3. If the `github-pages` environment restricts deployment branches, allow the default branch.
 4. Open **Actions → Refresh auction markets → Run workflow** on the default branch. No extra secrets are required: the built-in `GITHUB_TOKEN` reads previous artifacts and deploys Pages.
 
-The workflow also runs on relevant code pushes to `main` or `forever`. Its schedule is **27 minutes past every UTC hour**. Runs are best-effort, so timestamps remain visible. Hourly data updates deploy through Pages without committing data to Git.
+The workflow also runs on relevant code pushes to `main`. Its schedule is **27 minutes past every UTC hour**. Runs are best-effort, so timestamps remain visible. Hourly data updates deploy through Pages without committing data to Git. Develop on `forever` and merge into `main` to publish; Pages permits deployment only from `main`. Manual runs on other branches can collect/build but skip deployment.
 
 Each run validates the collector and ranking calculations, restores recent state, fetches the three market overviews, saves compressed data, stages the site, and deploys it. Overlapping runs are serialized. A run within an hour of the retained last fetch reuses state rather than re-polling the provider. If a house fails, retained data is used with a warning; a first run with no usable fallback fails visibly.
 
