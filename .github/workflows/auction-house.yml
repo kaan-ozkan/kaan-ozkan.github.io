@@ -2,7 +2,7 @@ name: Refresh auction markets
 
 on:
   schedule:
-    - cron: '27 * * * *'
+    - cron: '23 * * * *'
   workflow_dispatch:
   push:
     branches: [main]
