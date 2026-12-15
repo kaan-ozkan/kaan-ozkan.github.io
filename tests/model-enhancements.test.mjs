@@ -72,3 +72,20 @@ test('historical stats become available to market comparison without mutating so
   assert.equal(rows[0].sellPrice,10000); assert.equal(rows[0].estimatedSalesPerDay,48);
   assert.equal(data.markets.neutral.rows[0][1],11500);
 });
+
+test('Joker exposes a tenfold repricing and supports selling below the inflated ask',()=>{
+  const data=fixture(), at=name=>1+data.fields.indexOf(name);
+  const buy=data.markets.alliance.rows.find(r=>r[0]===3427), sell=data.markets.neutral.rows.find(r=>r[0]===3427);
+  buy[at('ask')]=600; sell[at('ask')]=6000; sell[at('lastSoldP')]=600; sell[at('lastSoldT')]=NOW;
+  const conservative=opportunities(data,{route:'alliance-neutral'},NOW).find(r=>r.id===3427);
+  assert.equal(conservative.sellPrice,600);assert.ok(conservative.profit<0);
+  const joker=opportunities(data,{route:'alliance-neutral',pricingMode:'joker'},NOW).find(r=>r.id===3427);
+  assert.equal(joker.sellPrice,6000);assert.equal(joker.conservativeSellPrice,600);
+  assert.equal(joker.profit,4500);assert.equal(joker.suspicious,true);
+  assert.equal(filterRows([joker],{hideSuspicious:false}).length,1);
+  assert.equal(filterRows([joker],{hideSuspicious:true}).length,0);
+  const discounted=opportunities(data,{route:'alliance-neutral',pricingMode:'joker',jokerSellFraction:1/3},NOW).find(r=>r.id===3427);
+  assert.equal(discounted.sellPrice,2000);assert.equal(discounted.profit,1100);
+  assert.equal(sell[at('ask')],6000,'Resale target must not mutate collected prices');
+  assert.equal(opportunities(data,{pricingMode:'joker',jokerSellFraction:2},NOW).length,0);
+});

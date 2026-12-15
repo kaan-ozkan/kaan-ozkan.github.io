@@ -135,7 +135,10 @@ export function opportunities(snapshot, options = {}, now = Date.now()) {
   if (!buyMarket || !sellMarket) return [];
   const fee = options.fee ?? sellMarket.fee;
   const cost = options.costCopper ?? 0;
+  const joker = options.pricingMode === 'joker';
+  const sellFraction = joker ? options.jokerSellFraction ?? 1 : 1;
   if (!finite(fee) || fee < 0 || fee >= 1 || !finite(cost) || cost < 0) return [];
+  if (!finite(sellFraction) || sellFraction <= 0 || sellFraction > 1) return [];
   const age = Math.max(now - buyMarket.snapshot, now - sellMarket.snapshot);
   const skew = Math.abs(buyMarket.snapshot - sellMarket.snapshot);
   const rows = [];
@@ -145,8 +148,10 @@ export function opportunities(snapshot, options = {}, now = Date.now()) {
     const item = index.items.get(id);
     const buyAssessment = assessPrice(buy, item, { snapshotTime: buyMarket.snapshot });
     const sellAssessment = assessPrice(sell, item, { snapshotTime: sellMarket.snapshot });
-    const sellPrice = sellAssessment.conservativePrice;
+    const conservativeSellPrice = sellAssessment.conservativePrice;
+    const sellPrice = joker ? Math.floor(sell.ask * sellFraction) : conservativeSellPrice;
     const profit = sellPrice - Math.floor(sellPrice * fee) - buy.ask - cost;
+    const conservativeProfit = conservativeSellPrice - Math.floor(conservativeSellPrice * fee) - buy.ask - cost;
     const roi = profit / buy.ask * 100;
     const daily = salesPerDay(sell);
     const coverage = sell.salesCoverageHours >= 18 ? Math.min(24, sell.salesCoverageHours) : sell.flowHours;
@@ -162,9 +167,10 @@ export function opportunities(snapshot, options = {}, now = Date.now()) {
     if (!(coverage >= 18)) riskReasons.push('Incomplete sales coverage');
     if (item.nonCommodity) riskReasons.push('Non-commodity sales and item variants have greater uncertainty');
     const liquidity = daily > 0 ? Math.log1p(daily) : 0;
-    const score = Math.max(0, roi) * liquidity * (confidence === 'Higher' ? 1 : confidence === 'Medium' ? 0.7 : 0.25) / (1 + (supplyDays ?? 30) / 14);
+    const score = Math.max(0, roi) * liquidity * (joker ? 1 : confidence === 'Higher' ? 1 : confidence === 'Medium' ? 0.7 : 0.25) / (1 + (supplyDays ?? 30) / 14);
     rows.push({
       ...item, id, buy, sell, buyPrice: buy.ask, sellPrice, profit, roi, confidence, score,
+      pricingMode: joker ? 'joker' : 'conservative', conservativeSellPrice, conservativeProfit,
       buyOrders: buy.listings, sellOrders: sell.listings, estimatedSalesPerDay: daily,
       supplyDays, suspicious, riskReasons, buyAssessment, sellAssessment,
       vendorMargin: finite(item.vendorCopper) ? item.vendorCopper - buy.ask : null,
@@ -225,13 +231,15 @@ export function csvCell(value) {
 }
 
 export function rowsToCsv(rows) {
-  const headers = ['Item', 'Item ID', 'Buy market', 'Buy gold', 'Sell market', 'Conservative sell gold',
+  const headers = ['Item', 'Item ID', 'Buy market', 'Buy gold', 'Sell market', 'Target sell gold',
     'Net margin gold', 'ROI percent', 'Buy stock', 'Sell stock', 'Buy orders', 'Sell orders', 'Estimated units per day',
-    'Sales coverage hours', 'Days of supply', 'Confidence', 'Suspicious price', 'Vendor sell gold', 'Buy snapshot UTC', 'Sell snapshot UTC'];
+    'Sales coverage hours', 'Days of supply', 'Confidence', 'Suspicious price', 'Vendor sell gold', 'Buy snapshot UTC', 'Sell snapshot UTC',
+    'Pricing mode', 'Current sell ask gold', 'Conservative sell gold', 'Conservative net gold'];
   const values = rows.map(row => [row.name, row.id, row.source, row.buyPrice / 10000, row.destination,
     row.sellPrice / 10000, row.profit / 10000, Number(row.roi.toFixed(2)), row.buy.listed, row.sell.listed,
     row.buyOrders, row.sellOrders, row.estimatedSalesPerDay, row.sell.flowHours, row.supplyDays, row.confidence,
     row.suspicious ? 'Yes' : 'No', row.vendorCopper == null ? null : row.vendorCopper / 10000,
-    new Date(row.buySnapshot).toISOString(), new Date(row.sellSnapshot).toISOString()]);
+    new Date(row.buySnapshot).toISOString(), new Date(row.sellSnapshot).toISOString(), row.pricingMode,
+    row.sell.ask / 10000, row.conservativeSellPrice / 10000, row.conservativeProfit / 10000]);
   return [headers, ...values].map(row => row.map(csvCell).join(',')).join('\r\n');
 }

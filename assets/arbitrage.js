@@ -1,7 +1,7 @@
-import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261215-replay3';
-import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261215-replay3';
-import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261215-replay3';
-import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261215-replay3';
+import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261215-joker4';
+import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261215-joker4';
+import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261215-joker4';
+import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261215-joker4';
 
 const $ = id => document.getElementById(id);
 const HOUR = 3600000;
@@ -13,7 +13,7 @@ let simulationWorker, simulationRequest = 0, currentRun = null, runRecords = [],
 const baseCache = new Map(), sortedCache = new Map(), detailCache = new Map(), historyCache = new Map();
 let historyForSimulation, historyForSimulationVersion;
 let itemTabSignature = '';
-let resizeTimer;
+let resizeTimer, pricingMode = 'conservative', checkingPublication = false, publishedRevision = '', pageCheckedAt = 0;
 
 function create(tag, className, text) { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; }
 function cell(row, value, className = '') { const node = create('td', className); if (value instanceof Node) node.append(value); else node.textContent = value ?? '—'; row.append(node); return node; }
@@ -24,7 +24,7 @@ function item(id) { const row = index?.items.get(Number(id)); return { id: Numbe
 function localDataUrl(value, fallback) { return typeof value === 'string' && /^data\/[a-zA-Z0-9_./-]+$/.test(value) && !value.includes('..') ? value : fallback; }
 
 function options() {
-  return { route: $('arb-route').value, fee: Math.min(.99, field('arb-fee') / 100), costCopper: Math.round(field('arb-cost') * 10000),
+  return { pricingMode, jokerSellFraction: Math.min(100, Math.max(1, field('arb-joker-target'))) / 100, route: $('arb-route').value, fee: Math.min(.99, field('arb-fee') / 100), costCopper: Math.round(field('arb-cost') * 10000),
     search: $('arb-search').value, minProfitCopper: Math.round(field('arb-profit') * 10000), minRoi: field('arb-roi'),
     minBuyOrders: field('arb-buy-orders'), minSellOrders: field('arb-sell-orders'), minVolume: field('arb-volume'),
     hideQuiet: $('arb-quiet').checked, hideSuspicious: $('arb-hide-suspicious').checked,
@@ -42,7 +42,7 @@ function itemLink(row, { small = false } = {}) {
 function clearCalculations() { baseCache.clear(); sortedCache.clear(); lastRendered = ''; renderVersion++; }
 function baseOpportunities(settings) {
   const stale = MARKET_NAMES.some(name => Date.now() - snapshot.markets[name].snapshot > snapshot.staleAfterHours * HOUR);
-  const key = `${settings.route}/${settings.fee}/${settings.costCopper}/${stale}`;
+  const key = `${settings.route}/${settings.fee}/${settings.costCopper}/${settings.pricingMode}/${settings.jokerSellFraction}/${stale}`;
   if (!baseCache.has(key)) baseCache.set(key, opportunities(snapshot, settings));
   return { rows: baseCache.get(key), key };
 }
@@ -55,9 +55,13 @@ function sorted(rows, key, order, identity) {
 function renderTables() {
   if (!snapshot || !['market', 'opportunities'].includes(view)) return;
   const settings = options();
+  $('arb-joker-info').hidden = view !== 'opportunities' || pricingMode !== 'joker';
+  document.querySelector('[data-sort="sellPrice"]').textContent = pricingMode === 'joker' ? 'Target sell / unit' : 'Est. sell / unit';
+  document.querySelector('[data-sort="profit"]').textContent = pricingMode === 'joker' ? 'Target net / unit' : 'Net / unit';
   if (view === 'opportunities') {
     const base = baseOpportunities(settings);
     filtered = filterRows(sorted(base.rows, sort, direction, base.key), settings);
+    if (pricingMode === 'joker') filtered = filtered.filter(row => row.profit > 0);
     if ($('arb-vendor-only').checked) filtered = filtered.filter(row => row.vendorCopper != null && row.buyPrice < row.vendorCopper);
   } else {
     const [buyName, sellName] = ROUTES[settings.route];
@@ -83,7 +87,12 @@ function renderTables() {
       cell(row, itemLink(value), 'arb-name-col');
       if (view === 'opportunities') {
         const buy = cell(row, moneyNode(value.buyPrice), `market-${value.source}`); buy.title = `${MARKET_LABELS[value.source]} · ${formatCount(value.buy.listed)} units listed`;
-        const sale = cell(row, moneyNode(value.sellPrice), `market-${value.destination}`); sale.title = `Conservative sell reference; current ask ${moneyText(value.sell.ask)}`;
+        const sale = cell(row, moneyNode(value.sellPrice), `market-${value.destination}`); sale.title = `Current ask ${moneyText(value.sell.ask)}; conservative reference ${moneyText(value.conservativeSellPrice)}; conservative net ${moneyText(value.conservativeProfit)}. ${value.riskReasons.join('. ')}`;
+        if (pricingMode === 'joker') {
+          sale.append(create('small', 'arb-subnumber', `Ref ${moneyText(value.conservativeSellPrice)}`));
+          if (value.sellAssessment.priceRatio > 1.5) sale.append(create('small', 'arb-subnumber arb-joker-spike', `Ask ${formatEstimate(value.sellAssessment.priceRatio)}× ref`));
+          else if (value.suspicious) sale.append(create('small', 'arb-subnumber arb-joker-spike', 'Unverified price spike'));
+        }
         cell(row, moneyNode(value.profit), `arb-profit${value.profit < 0 ? ' negative' : ''}`);
         cell(row, `${formatEstimate(value.roi)}%`, 'arb-roi');
         for (const [name, stats] of [[value.source, value.buy], [value.destination, value.sell]]) {
@@ -91,7 +100,7 @@ function renderTables() {
         }
         const volume = cell(row, formatEstimate(value.estimatedSalesPerDay)); volume.title = `${formatCount(value.sell.salesCoverageHours ?? value.sell.flowHours)} observed hours · estimates of units, not buyer count`;
         cell(row, value.supplyDays == null ? '—' : formatEstimate(value.supplyDays));
-        const score = cell(row, '', 'arb-score'), dot = create('span', `arb-risk-dot ${value.confidence.toLowerCase()}`); score.append(dot, document.createTextNode(formatEstimate(value.score))); score.title = `${value.confidence} confidence. ${value.riskReasons.join('. ')}`;
+        const score = cell(row, '', 'arb-score'), dot = create('span', `arb-risk-dot ${value.confidence.toLowerCase()}`); score.append(dot, document.createTextNode(formatEstimate(value.score))); score.title = `${pricingMode === 'joker' ? 'Joker ranks spread and estimated demand without penalizing spikes. ' : ''}${value.confidence} confidence. ${value.riskReasons.join('. ')}`;
         if (value.suspicious) row.classList.add('arb-suspect');
       } else {
         for (const name of MARKET_NAMES) {
@@ -137,6 +146,7 @@ function renderOverview() {
   $('arb-freshness').className = `arb-pill ${stale ? 'stale' : 'fresh'}`;
   $('arb-collected-summary').textContent = snapshot.history?.pointCount ? `${formatCount(snapshot.history.pointCount)} collected observations` : 'Hourly market snapshots';
   $('arb-timestamps').textContent = MARKET_NAMES.map(name => `${MARKET_LABELS[name]}: ${formatTime(snapshot.markets[name].snapshot)}`).join(' · ') + ' · your local time';
+  $('arb-sync-status').textContent = `Collector check: ${formatTime(Date.parse(snapshot.fetchedAt))}${pageCheckedAt ? ` · Page check: ${formatTime(pageCheckedAt)}` : ''}`;
   const size = snapshot.storage?.gzipBytes;
   $('arb-storage').textContent = size ? `Hourly summaries ~${Math.round(size / 1000)} KB · ${snapshot.retentionDays}-day retention` : '';
 }
@@ -147,7 +157,7 @@ async function requestSnapshot(force) {
   let lastError;
   for (const path of paths) {
     try {
-      const response = await fetch(`${path}?v=${Math.floor(Date.now() / 300000)}`, { cache: 'no-cache', signal: AbortSignal.timeout(45000) });
+      const response = await fetch(`${path}?v=${encodeURIComponent(`${publishedRevision || Math.floor(Date.now() / 60000)}${force || !snapshot ? `/${Date.now()}` : ''}`)}`, { cache: 'no-cache', signal: AbortSignal.timeout(45000) });
       if (!response.ok) throw new Error(response.status === 404 ? 'The collector has not published its first snapshot yet. Run “Refresh auction markets” in GitHub Actions.' : `Snapshot request failed (${response.status}).`);
       const etag = `${path}/${response.headers.get('ETag') || ''}`;
       if (!force && snapshot && response.headers.get('ETag') && etag === lastEtag) { await response.body?.cancel(); return null; }
@@ -165,7 +175,7 @@ async function load(force = false) {
   loading = true; $('arb-refresh').disabled = true;
   if (!snapshot) $('arb-status').textContent = 'Loading collected market data…';
   try {
-    const data = await requestSnapshot(force); loadedAt = Date.now();
+    const data = await requestSnapshot(force); loadedAt = Date.now(); pageCheckedAt = loadedAt;
     const version = data && `${data.fingerprint}/${data.fetchedAt}/${data.catalog?.cachedItems || 0}/${lastEtag}`;
     if (data && version !== lastPayloadVersion) {
       snapshot = data; lastPayloadVersion = version; index = getMarketIndex(data); catalog = { ...catalog, ...data.items };
@@ -184,6 +194,26 @@ async function load(force = false) {
   } finally { loading = false; $('arb-refresh').disabled = false; }
 }
 
+// Poll the small publication status, downloading a market payload only when
+// collection advances. A revision URL avoids reusing the previous CDN object.
+async function checkPublication() {
+  if (checkingPublication || loading) return;
+  checkingPublication = true;
+  try {
+    const response = await fetch(`data/status.json?check=${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+    if (!response.ok) { await load(); return; }
+    const status = await response.json(); pageCheckedAt = Date.now();
+    if (status.schemaVersion !== 1 || !Number.isFinite(Date.parse(status.checkedAt))) { await load(); return; }
+    const newer = !snapshot || Date.parse(status.checkedAt) > Date.parse(snapshot.fetchedAt) || MARKET_NAMES.some(name => status.markets?.[name] > snapshot.markets[name].snapshot);
+    if (newer) {
+      publishedRevision = `${status.checkedAt}/${status.publishedAt || ''}`;
+      $('arb-status').textContent = 'A newer collection is available. Loading updated prices…';
+      await load(true);
+    } else { renderOverview(); }
+  } catch { await load(); }
+  finally { checkingPublication = false; }
+}
+
 function parseRoute() {
   const match = /^#arbitrage(?:\/(opportunities|market|simulation|item)(?:\/(\d+))?)?$/.exec(location.hash);
   if (!match) return { view: 'opportunities', id: null };
@@ -196,6 +226,7 @@ function activateWorkspace() {
   const route = parseRoute(), changed = view !== route.view || selectedItem !== route.id;
   view = route.view; selectedItem = route.id;
   for (const name of ['opportunities', 'market', 'item', 'simulation']) $(`arb-view-${name}`).hidden = view !== name;
+  $('arb-joker-info').hidden = view !== 'opportunities' || pricingMode !== 'joker';
   const listView = view === 'opportunities' || view === 'market';
   $('arb-filter-area').hidden = !listView; $('arb-pagination').hidden = !listView; $('arb-export').hidden = !listView;
   for (const id of ['arb-profit', 'arb-roi', 'arb-sort']) $(id).closest('label').hidden = view === 'market';
@@ -211,7 +242,7 @@ function activateWorkspace() {
     const coverage = Number.isFinite(first) ? Math.max(0, Math.floor((last - first) / HOUR)) : 0;
     $('sim-data-note').textContent = `Recorded timestamps span about ${coverage}h; this may include missing hours. Replay requires consecutive hourly observations and uses only a continuous segment. Choose a snapshot scenario to plan a longer horizon. Sale proceeds remain unavailable for the selected mail delay after a modeled sale.`;
   }
-  if (active()) load();
+  if (active()) { if (snapshot) checkPublication(); else load(); }
 }
 
 function renderItemTabs() {
@@ -421,7 +452,7 @@ async function runSimulation(event) {
       input.history = historyForSimulation;
     }
     if (request !== simulationRequest) return;
-    const worker = new Worker('assets/simulation-worker.js?v=20261215-replay3', { type: 'module' }); simulationWorker = worker;
+    const worker = new Worker('assets/simulation-worker.js?v=20261215-joker4', { type: 'module' }); simulationWorker = worker;
     worker.onmessage = async ({ data }) => {
       if (request !== simulationRequest) return;
       worker.terminate(); simulationWorker = null; $('sim-run').disabled = false; $('sim-cancel').hidden = true;
@@ -497,7 +528,7 @@ document.addEventListener('keydown', event => { if (event.key === 'Escape') docu
 document.addEventListener('keydown', event => { if (active() && event.key === '/' && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) { event.preventDefault(); $('arb-search').focus(); } });
 $('arb-filters').addEventListener('submit', event => event.preventDefault());
 for (const id of ['arb-profit', 'arb-roi', 'arb-volume', 'arb-buy-orders', 'arb-sell-orders', 'arb-max-supply', 'arb-confidence', 'arb-hide-suspicious', 'arb-quiet', 'arb-vendor-only']) $(id).addEventListener('input', () => { page = 0; renderTables(); });
-for (const id of ['arb-fee', 'arb-cost']) $(id).addEventListener('input', () => { page = 0; clearCalculations(); renderTables(); });
+for (const id of ['arb-fee', 'arb-cost', 'arb-joker-target']) $(id).addEventListener('input', () => { page = 0; clearCalculations(); renderTables(); });
 $('arb-route').addEventListener('change', () => { if (snapshot) $('arb-fee').value = snapshot.markets[ROUTES[$('arb-route').value][1]].fee * 100; page = 0; clearCalculations(); renderTables(); });
 $('arb-sort').addEventListener('change', () => { sort = $('arb-sort').value; direction = ['name', 'supplyDays'].includes(sort) ? 1 : -1; page = 0; lastRendered = ''; renderTables(); });
 for (const button of document.querySelectorAll('[data-sort],[data-market-sort]')) button.addEventListener('click', () => {
@@ -506,11 +537,14 @@ for (const button of document.querySelectorAll('[data-sort],[data-market-sort]')
   page = 0; lastRendered = ''; renderTables();
 });
 for (const button of document.querySelectorAll('[data-preset]')) button.addEventListener('click', () => {
-  const wide = button.dataset.preset === 'wide', liquid = button.dataset.preset === 'liquid';
-  for (const [id, value] of [['arb-buy-orders', wide ? 0 : liquid ? 10 : 3], ['arb-sell-orders', wide ? 0 : liquid ? 10 : 3], ['arb-volume', wide ? 0 : liquid ? 20 : 1], ['arb-profit', wide ? 0 : .1], ['arb-roi', wide ? 0 : 5], ['arb-max-supply', liquid ? 14 : '']]) $(id).value = value;
-  $('arb-quiet').checked = !wide; $('arb-hide-suspicious').checked = true;
+  const joker = button.dataset.preset === 'joker', wide = button.dataset.preset === 'wide', liquid = button.dataset.preset === 'liquid';
+  pricingMode = joker ? 'joker' : 'conservative';
+  for (const [id, value] of [['arb-buy-orders', joker ? 1 : wide ? 0 : liquid ? 10 : 3], ['arb-sell-orders', joker ? 1 : wide ? 0 : liquid ? 10 : 3], ['arb-volume', wide || joker ? 0 : liquid ? 20 : 1], ['arb-profit', wide || joker ? 0 : .1], ['arb-roi', wide || joker ? 0 : 5], ['arb-max-supply', liquid ? 14 : ''], ['arb-confidence', '']]) $(id).value = value;
+  $('arb-quiet').checked = !wide && !joker; $('arb-hide-suspicious').checked = !joker; $('arb-vendor-only').checked = false;
+  $('arb-sort').querySelector('option[value="score"]').textContent = joker ? 'Spread × estimated demand' : 'Risk-adjusted score';
+  sort = 'score'; direction = -1; $('arb-sort').value = sort;
   for (const other of document.querySelectorAll('[data-preset]')) other.setAttribute('aria-pressed', String(other === button));
-  page = 0; renderTables();
+  page = 0; clearCalculations(); renderTables();
 });
 $('arb-prev').addEventListener('click', () => { page--; renderTables(); }); $('arb-next').addEventListener('click', () => { page++; renderTables(); });
 $('arb-page-size').addEventListener('change', () => { page = 0; lastRendered = ''; renderTables(); });
@@ -530,7 +564,8 @@ $('sim-saved-runs').addEventListener('change', () => { const record = runRecords
 $('sim-delete').addEventListener('click', async () => { const id = $('sim-saved-runs').value; if (!id) return; try { await deleteRun(id); await refreshSavedRuns(''); $('sim-status').textContent = 'Saved run deleted from this browser. The displayed result remains available until replaced.'; } catch { $('sim-status').textContent = 'Unable to delete the saved run.'; } });
 $('sim-export').addEventListener('click', () => { if (currentRun) download(`forever-simulation-${Date.now()}.json`, JSON.stringify(currentRun, null, 2), 'application/json'); });
 document.addEventListener('tabchange', event => { if (event.detail.tab === 'arbitrage') activateWorkspace(); });
-document.addEventListener('visibilitychange', () => { if (active()) { renderOverview(); load(); } });
+document.addEventListener('visibilitychange', () => { if (active()) { renderOverview(); checkPublication(); } });
+window.addEventListener('focus', () => { if (active()) checkPublication(); });
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
@@ -541,7 +576,7 @@ window.addEventListener('resize', () => {
     }
   }, 100);
 });
-setInterval(() => { if (!active()) return; renderOverview(); load(); }, 60000);
+setInterval(() => { if (!active()) return; renderOverview(); checkPublication(); }, 60000);
 activateWorkspace();
 
 $('sim-form').addEventListener('input', () => { if (currentRun && !simulationWorker) $('sim-status').textContent = 'Settings changed. Press Run simulation to apply them; the results below still show the previous run.'; });

@@ -1,5 +1,5 @@
 import { ROUTES, MARKET_NAMES, getMarketIndex, opportunities, filterRows, sortRows,
-  estimateDeposit, salesPerDay, assessPrice, acquisitionCost, median } from './arbitrage-model.js?v=20261215-replay3';
+  estimateDeposit, salesPerDay, assessPrice, acquisitionCost, median } from './arbitrage-model.js?v=20261215-joker4';
 
 const HOUR = 3600000;
 const finite = value => typeof value === 'number' && Number.isFinite(value);

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Cem Manit / Ballin 3 / Arbitrage</title>
-  <link rel="stylesheet" href="assets/arbitrage.css?v=20261215-replay3" />
+  <link rel="stylesheet" href="assets/arbitrage.css?v=20261215-joker4" />
   <style>
     :root {
       --bg-1: #09030f;
@@ -480,8 +480,9 @@
             <label>Est. units / day ≥<input id="arb-volume" type="number" min="0" step="1" value="1" /></label>
             <label>Sort by<select id="arb-sort"><option value="score">Risk-adjusted score</option><option value="profit">Net margin / unit</option><option value="roi">ROI</option><option value="volume">Estimated units / day</option><option value="buyOrders">Buy-side orders</option><option value="sellOrders">Sell-side orders</option><option value="supplyDays">Days of supply</option><option value="name">Item name</option></select></label>
           </form>
-          <div class="arb-filter-bottom"><div class="arb-presets" aria-label="Filter presets"><button type="button" data-preset="balanced" aria-pressed="true">Balanced</button><button type="button" data-preset="liquid" aria-pressed="false">Liquid markets</button><button type="button" data-preset="wide" aria-pressed="false">Wide scan</button></div><label class="arb-check"><input id="arb-hide-suspicious" type="checkbox" checked /> Hide inflated prices</label><label class="arb-check"><input id="arb-quiet" type="checkbox" checked /> Hide quiet / unknown demand</label><details class="arb-advanced"><summary>More filters &amp; costs</summary><div class="arb-advanced-grid"><label>Max. days of supply<input id="arb-max-supply" type="number" min="0" step="1" placeholder="Any" /></label><label>Minimum confidence<select id="arb-confidence"><option value="">Any</option><option value="Medium">Medium</option><option value="Higher">Higher</option></select></label><label>Destination cut (%)<input id="arb-fee" type="number" min="0" max="99" step="0.1" value="15" /></label><label>Other cost / unit (gold)<input id="arb-cost" type="number" min="0" step="0.01" value="0" /></label><label class="arb-check"><input id="arb-vendor-only" type="checkbox" /> Below vendor sell value</label><p>Order counts are auctions, not item quantities. Net margins include the selected cut and your cost allowance, before forfeited deposits. The simulation models deposit reservations and losses.</p></div></details></div>
+          <div class="arb-filter-bottom"><div class="arb-presets" aria-label="Filter presets"><button type="button" data-preset="balanced" aria-pressed="true">Balanced</button><button type="button" data-preset="liquid" aria-pressed="false">Liquid markets</button><button type="button" data-preset="wide" aria-pressed="false">Wide scan</button><button type="button" data-preset="joker" aria-pressed="false">Joker</button></div><label class="arb-check"><input id="arb-hide-suspicious" type="checkbox" checked /> Hide inflated prices</label><label class="arb-check"><input id="arb-quiet" type="checkbox" checked /> Hide quiet / unknown demand</label><details class="arb-advanced"><summary>More filters &amp; costs</summary><div class="arb-advanced-grid"><label>Max. days of supply<input id="arb-max-supply" type="number" min="0" step="1" placeholder="Any" /></label><label>Minimum confidence<select id="arb-confidence"><option value="">Any</option><option value="Medium">Medium</option><option value="Higher">Higher</option></select></label><label>Destination cut (%)<input id="arb-fee" type="number" min="0" max="99" step="0.1" value="15" /></label><label>Other cost / unit (gold)<input id="arb-cost" type="number" min="0" step="0.01" value="0" /></label><label class="arb-check"><input id="arb-vendor-only" type="checkbox" /> Below vendor sell value</label><p>Order counts are auctions, not item quantities. Net margins include the selected cut and your cost allowance, before forfeited deposits. The simulation models deposit reservations and losses.</p></div></details></div>
         </div>
+        <div id="arb-joker-info" class="arb-joker-info" hidden><span>Joker uses current asks without a historical cap. Compare the reference, choose a resale target, and review price spikes.</span><label>Resale target (% of ask)<input id="arb-joker-target" type="number" min="1" max="100" step="0.1" value="100" /></label></div>
         <section id="arb-view-opportunities" class="arb-view" role="tabpanel" aria-labelledby="arb-tab-opportunities">
           <div class="arb-table-wrap" tabindex="0" aria-label="Scrollable opportunities"><table class="arb-table"><thead><tr>
             <th scope="col" class="arb-name-col"><button type="button" data-sort="name">Item</button></th>
@@ -511,7 +512,7 @@
           <div class="arb-section-heading sim-history-heading"><h3>Saved runs &amp; operations</h3><div><label class="sr-only" for="sim-saved-runs">Saved simulation run</label><select id="sim-saved-runs"><option value="">Current run</option></select><button id="sim-export" type="button" class="arb-button" disabled>Export operations</button><button id="sim-delete" type="button" class="arb-text-button" disabled>Delete run</button></div></div>
           <div id="sim-ledger" class="sim-ledger" tabindex="0" aria-label="Scrollable simulation operations"><p class="arb-muted">Operations appear here after a run, including purchases, deposits, estimated sales, mail settlements, and expiries.</p></div>
         </section>
-        <footer class="arb-footer"><span id="arb-timestamps">No collection loaded.</span><span>Sales figures are estimates; orders and quantities are different.</span><a href="https://auctionhouse.tk.gg/data/" target="_blank" rel="noopener noreferrer">Market data: AuctionHouse ↗</a><span>Game data: Blizzard Entertainment · Unaffiliated fan tool</span><small id="arb-storage"></small></footer>
+        <footer class="arb-footer"><span id="arb-timestamps">No collection loaded.</span><span>Sales figures are estimates; orders and quantities are different.</span><a href="https://auctionhouse.tk.gg/data/" target="_blank" rel="noopener noreferrer">Market data: AuctionHouse ↗</a><span>Game data: Blizzard Entertainment · Unaffiliated fan tool</span><span id="arb-sync-status"></span><small id="arb-storage"></small></footer>
       </section>
     </main>
   </div>
@@ -664,7 +665,7 @@
       document.dispatchEvent(new CustomEvent('tabchange', { detail: { tab: tabName } }));
       updateAllTimers();
       if (tabName === 'arbitrage' && !arbitrageBoot) {
-        arbitrageBoot = import('./assets/arbitrage.js?v=20261215-replay3').catch((error) => {
+        arbitrageBoot = import('./assets/arbitrage.js?v=20261215-joker4').catch((error) => {
           document.getElementById('arb-status').textContent = 'Unable to load the auction workspace. Refresh the page to retry.';
           console.error(error);
           arbitrageBoot = null;

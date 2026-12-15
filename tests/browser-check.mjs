@@ -63,13 +63,19 @@ try {
   browser=await chromium.launch({executablePath,headless:true});
   const context=await browser.newContext({viewport:{width:1440,height:1000},acceptDownloads:true});
   const now=Date.now();
-  let latest=makeWorkspaceFixture(now), latestRequests=0, missingData=false;
+  let latest=makeWorkspaceFixture(now-74*60000), latestRequests=0, statusRequests=0, missingData=false;
   for(const item of Object.values(latest.items)) item.iconPath='data/icons/000000000000000000000000.jpg';
   const externalDetails=[];
   await context.route('**/data/latest.json*',async route=>{
     latestRequests++;
     if(missingData)return route.fulfill({status:404,body:'not collected'});
     await responseFor(route,latest);
+  });
+  await context.route('**/data/status.json*',route=>{
+    statusRequests++;
+    if(missingData)return route.fulfill({status:404,body:'missing'});
+    return responseFor(route,{schemaVersion:1,checkedAt:latest.fetchedAt,publishedAt:latest.fetchedAt,
+      markets:Object.fromEntries(Object.entries(latest.markets).map(([name,market])=>[name,market.snapshot]))});
   });
   await context.route('**/data/catalog.json*',route=>responseFor(route,{schemaVersion:1,items:latest.items}));
   await context.route('**/data/history/*',route=>{
@@ -97,6 +103,7 @@ try {
   await page.locator('#tab-arbitrage').click();
   await page.waitForSelector('#arb-rows a[data-item-id]');
   assert.ok(latestRequests>0);
+  assert.match(await page.locator('#arb-freshness').textContent(),/1\.4h old/,'Acceptance starts with the reported stale browser snapshot');
   assert.ok(await page.evaluate(()=>document.getAnimations().every(animation=>animation.effect.getTiming().iterations===1 && animation.effect.getTiming().duration<=250)),'Only short, finite tab fades are allowed');
   await page.waitForTimeout(260);
   assert.equal(await page.evaluate(()=>document.getAnimations().filter(animation=>animation.playState==='running').length),0);
@@ -104,11 +111,26 @@ try {
 
   // A same-fingerprint refresh must preserve existing rows and the page context.
   await page.evaluate(()=>{window.refreshMarker='same-page';document.querySelector('#arb-rows tr').dataset.qaSentinel='kept';});
-  const refresh=page.waitForResponse(response=>response.url().includes('/data/latest.json'));
+  const beforeRequests=latestRequests;
+  const refresh=page.waitForResponse(response=>response.url().includes('/data/status.json'));
   await page.clock.fastForward(361000);
   assert.ok((await refresh).ok());
+  assert.equal(latestRequests,beforeRequests,'An unchanged publication should not download another full market payload');
+  assert.ok(statusRequests>0);
   assert.equal(await page.evaluate(()=>window.refreshMarker),'same-page');
   assert.equal(await page.locator('#arb-rows tr').first().getAttribute('data-qa-sentinel'),'kept','An unchanged snapshot should not rebuild the result table');
+
+  // New published data is recognized immediately on focus, even within five
+  // minutes of the prior payload, and replaces stale rows without a reload.
+  latest=structuredClone(latest);latest.fetchedAt=new Date(now+60000).toISOString();latest.fingerprint='newly-published-fixture';
+  for(const market of Object.values(latest.markets))market.snapshot=now-9*60000;
+  const updated=page.waitForResponse(response=>response.url().includes('/data/latest.json'));
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  assert.ok((await updated).ok());
+  await page.waitForFunction(()=>!document.querySelector('#arb-rows tr')?.dataset.qaSentinel);
+  assert.ok(latestRequests>beforeRequests);
+  assert.match(await page.locator('#arb-freshness').textContent(),/m old/,'New publication replaces the 1.4-hour-old snapshot');
+  assert.match(await page.locator('#arb-sync-status').textContent(),/Collector check:.*Page check:/);
 
   // Compact coin presentation retains full accessible amounts.
   await page.locator('#arb-search').fill('Stylish Black Shirt');
@@ -133,6 +155,28 @@ try {
   await page.locator('#arb-hide-suspicious').check();
   await page.locator('#arb-search').fill('Inflated 999 Gold Test');await expectIds(page,[]);
   await page.locator('#arb-search').fill('Legitimate Expensive Test');await expectIds(page,[900003]);
+
+  // Joker keeps the inflated market visible and models a chosen resale target.
+  await page.locator('[data-preset="joker"]').click();
+  await page.locator('#arb-search').fill('Inflated 999 Gold Test');
+  await expectIds(page,[900002]);
+  assert.equal(await page.locator('#arb-hide-suspicious').isChecked(),false);
+  assert.ok(await page.locator('#arb-joker-info').isVisible());
+  assert.match(await page.locator('#arb-rows').innerText(),/Ask .*× ref/);
+  const fullTarget=await page.locator('#arb-rows td').nth(2).locator('.money').first().getAttribute('aria-label');
+  await setControl(page,'arb-joker-target',33.3);
+  const discountedTarget=await page.locator('#arb-rows td').nth(2).locator('.money').first().getAttribute('aria-label');
+  assert.notEqual(discountedTarget,fullTarget,'Resale target must change visible prices even when the item list is unchanged');
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await page.screenshot({path:'.local/joker-mobile.png',fullPage:true});
+  await page.setViewportSize({width:1440,height:1000});
+  await page.screenshot({path:'.local/joker-desktop.png'});
+  await page.locator('[data-preset="balanced"]').click();
+  await expectIds(page,[]);
+  assert.ok(!(await page.locator('#arb-joker-info').isVisible()));
+  // Restore the broad controls used by the following market-sort checks.
+  await page.locator('[data-preset="wide"]').click();
 
   // Every market's order sort is tested against different, known order rankings.
   await page.locator('#arb-search').fill('');
