@@ -96,6 +96,8 @@ try {
   await page.locator('#tab-arbitrage').click();
   await page.waitForSelector('#arb-rows a[data-item-id]');
   assert.ok(latestRequests>0);
+  assert.ok(await page.evaluate(()=>document.getAnimations().every(animation=>animation.effect.getTiming().iterations===1 && animation.effect.getTiming().duration<=250)),'Only short, finite tab fades are allowed');
+  await page.waitForTimeout(260);
   assert.equal(await page.evaluate(()=>document.getAnimations().filter(animation=>animation.playState==='running').length),0);
   assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('main')).backdropFilter),'none');
 
@@ -238,6 +240,11 @@ try {
   page.once('dialog',dialog=>dialog.accept());
   await page.locator('#sim-delete').click();
   await page.waitForFunction(id=>!Array.from(document.querySelector('#sim-saved-runs').options).some(option=>option.value===id),savedId);
+  await setControl(page,'sim-max-item',1);
+  assert.match(await page.locator('#sim-status').textContent(),/Settings changed/);
+  await page.locator('#sim-run').click();
+  await page.waitForFunction(()=>document.querySelector('.sim-run-summary')?.textContent.startsWith('This run: 1 max.'));
+  assert.ok(await page.locator('#sim-results').getByText(/Purchase limits encountered/).isVisible());
 
   // Desktop/mobile layout and original timer navigation remain usable.
   await page.locator('#arb-tab-opportunities').click();await page.locator('#arb-search').fill('');

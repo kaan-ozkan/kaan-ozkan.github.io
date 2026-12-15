@@ -13,7 +13,7 @@ import statistics
 
 HOUR = 3_600_000
 DAY = 24 * HOUR
-HISTORY_FIELDS = ["ask", "median", "listed", "listings", "soldHour", "vol24", "sure24", "flowHours"]
+HISTORY_FIELDS = ["ask", "median", "listed", "listings", "soldHour", "vol24", "sure24", "flowHours", "depth5"]
 DAILY_FIELDS = ["open", "high", "low", "close", "soldUnits", "salesCoverageHours", "priceSamples", "sureUnits", "periodStart"]
 INTERNAL_DAILY_FIELDS = DAILY_FIELDS[:-1] + ["lastObservedAt"]
 
@@ -27,7 +27,7 @@ def _timestamp(value):
 
 
 def validate_history(data):
-    if not isinstance(data, dict) or data.get("schemaVersion") != 1 or data.get("fields") != HISTORY_FIELDS:
+    if not isinstance(data, dict) or data.get("schemaVersion") != 1 or data.get("fields") not in (HISTORY_FIELDS, HISTORY_FIELDS[:-1]):
         raise ValueError("Unsupported history checkpoint")
     if not isinstance(data.get("markets"), dict):
         raise ValueError("Missing history markets")
@@ -42,7 +42,7 @@ def validate_history(data):
         for item_id, points in market.get("hours", {}).items():
             if not isinstance(item_id, str) or not item_id.isdecimal() or int(item_id) <= 0:
                 raise ValueError("Invalid history item id")
-            if not isinstance(points, list) or any(not isinstance(p, list) or len(p) != len(HISTORY_FIELDS) + 1 or not _timestamp(p[0]) for p in points):
+            if not isinstance(points, list) or any(not isinstance(p, list) or len(p) != len(data["fields"]) + 1 or not _timestamp(p[0]) for p in points):
                 raise ValueError("Invalid hourly history point")
             if [p[0] for p in points] != sorted({p[0] for p in points}) or any(value is not None and _numeric(value) is None for p in points for value in p[1:]):
                 raise ValueError("Unordered, duplicate or nonnumeric hourly history")
@@ -93,14 +93,14 @@ def update_history(snapshot, previous=None, now_ms=None):
         old = (previous or {}).get("markets", {}).get(name, {})
         if old and old.get("key") != market["key"]:
             raise ValueError(f"History market identity mismatch: {name}")
-        hours = {str(item_id): [p[:] for p in points if cutoff <= p[0] <= now_ms + 300_000]
+        hours = {str(item_id): [p[:] + [None] * (len(HISTORY_FIELDS) - len(previous["fields"])) for p in points if cutoff <= p[0] <= now_ms + 300_000]
                  for item_id, points in old.get("hours", {}).items()}
         days = {str(item_id): [p[:] for p in points if cutoff <= p[0] <= now_ms]
                 for item_id, points in old.get("days", {}).items()}
         stamp = market["snapshot"]
         if cutoff <= stamp <= now_ms + 300_000:
             for row in market["rows"]:
-                values = [number if (number := _numeric(row[index[field]])) is not None else None
+                values = [number if (number := _numeric(row[index[field]] if field in index else None)) is not None else None
                           for field in HISTORY_FIELDS]
                 point = [stamp, *values]
                 current = {p[0]: p for p in hours.get(str(row[0]), [])}

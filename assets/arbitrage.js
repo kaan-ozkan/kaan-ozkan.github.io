@@ -1,7 +1,7 @@
-import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261215-workspace';
-import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261215-workspace';
-import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261215-workspace';
-import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261215-workspace';
+import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261215-colors2';
+import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261215-colors2';
+import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261215-colors2';
+import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261215-colors2';
 
 const $ = id => document.getElementById(id);
 const HOUR = 3600000;
@@ -421,7 +421,7 @@ async function runSimulation(event) {
       input.history = historyForSimulation;
     }
     if (request !== simulationRequest) return;
-    const worker = new Worker('assets/simulation-worker.js?v=20261215-workspace', { type: 'module' }); simulationWorker = worker;
+    const worker = new Worker('assets/simulation-worker.js?v=20261215-colors2', { type: 'module' }); simulationWorker = worker;
     worker.onmessage = async ({ data }) => {
       if (request !== simulationRequest) return;
       worker.terminate(); simulationWorker = null; $('sim-run').disabled = false; $('sim-cancel').hidden = true;
@@ -441,15 +441,18 @@ async function runSimulation(event) {
 
 function renderSimulation(run) {
   const result = run.result, totals = result.totals, host = $('sim-results'); host.replaceChildren();
+  const buys = result.operations.filter(op => op.type === 'buy');
+  host.append(create('p', 'sim-run-summary', `This run: ${formatCount(result.assumptions.maxPerItem)} max. unsold units/item · ${formatCount(buys.length)} purchases · largest purchase ${formatCount(Math.max(0, ...buys.map(op => op.quantity)))} units. Cash excludes unsold inventory and pending mail; total profit compares equity against starting capital.`));
+  if (result.limits) host.append(create('p', 'arb-muted', `Purchase limits encountered: ${Object.entries(result.limits).map(([key, count]) => `${key === 'depositRisk' ? 'deposit risk' : key}: ${formatCount(count)}`).join(' · ')}. Raising the inventory cap only helps when inventory is the binding limit.`));
   const grid = create('div', 'sim-results-grid');
   for (const [label, value, numeric] of [['Spendable cash', totals.cashCopper], ['Conservative equity', totals.finalEquityCopper], ['Realized profit / loss', totals.realizedProfitCopper], ['Total scenario profit / loss', totals.netProfitCopper], ['Unsold inventory value', totals.inventoryValueCopper], ['Deposits still reserved', totals.depositsHeldCopper], ['Pending sale proceeds', totals.pendingProceedsCopper], ['Pending deposit refunds', totals.pendingDepositCopper], ['AH fees paid', totals.feesCopper], ['Deposits forfeited', totals.depositLostCopper], ['Estimated units sold', totals.unitsSold, true], ['Unsold units', totals.unsoldUnits, true]]) {
-    const card = create('div', 'sim-result-card'); card.append(create('small', '', label), numeric ? create('span', '', formatEstimate(value)) : moneyNode(value)); grid.append(card);
+    const card = create('div', 'sim-result-card'); if (label.includes('profit / loss')) card.classList.add(value < 0 ? 'sim-loss' : 'sim-gain'); card.append(create('small', '', label), numeric ? create('span', '', formatEstimate(value)) : moneyNode(value)); grid.append(card);
   }
   host.append(grid);
   const notes = create('details', 'sim-assumptions'); notes.open = true; notes.append(create('summary', '', `${result.dataMode === 'recorded-replay' ? 'Recorded replay' : 'Snapshot scenario'} · ${result.hours} hours · ${formatEstimate(totals.roiPercent)}% conservative ROI · assumptions & limitations`));
   const list = create('ul'); for (const warning of result.warnings || []) list.append(create('li', '', warning));
   list.append(create('li', '', `${result.assumptions.waitHours}h mail delay after each modeled sale; ${result.assumptions.auctionCut * 100}% auction cut; ${result.assumptions.depositRatePerTwoHours * 100}% of vendor sell value reserved per 2h of listing.`));
-  for (const field of ['depth', 'stock', 'valuation', 'sales', 'depositPostings']) if (result.assumptions[field]) list.append(create('li', '', result.assumptions[field]));
+  for (const field of ['sizing', 'depth', 'stock', 'valuation', 'sales', 'depositPostings']) if (result.assumptions[field]) list.append(create('li', '', result.assumptions[field]));
   notes.append(list); host.append(notes);
   if (result.equityCurve?.length) { const chart = create('div', 'arb-chart'); chart.style.marginTop = '12px'; host.append(chart); drawEquity(chart, result.equityCurve); }
   $('sim-export').disabled = false; renderLedger();
@@ -538,3 +541,5 @@ window.addEventListener('resize', () => {
 });
 setInterval(() => { if (!active()) return; renderOverview(); load(); }, 60000);
 activateWorkspace();
+
+$('sim-form').addEventListener('input', () => { if (currentRun && !simulationWorker) $('sim-status').textContent = 'Settings changed. Press Run simulation to apply them; the results below still show the previous run.'; });

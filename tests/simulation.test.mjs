@@ -31,7 +31,7 @@ test('a purchase that cannot reserve its deposit is rejected',()=>{
   assert.equal(result.totals.unitsBought,0); assert.equal(result.totals.cashCopper,10500);
 });
 test('cash ledger and equity account for costs, fees, refunds, losses and unsold inventory',()=>{
-  const result=run();
+  const result=run({snapshot:fixture({daily:6})});
   const t=result.totals;
   assert.equal(t.cashCopper,t.startingCopper+result.operations.reduce((sum,op)=>sum+op.cashDeltaCopper,0));
   near(t.finalEquityCopper,t.cashCopper+t.inventoryValueCopper+t.depositsHeldCopper+t.pendingProceedsCopper+t.pendingDepositCopper);
@@ -53,11 +53,40 @@ test('frozen snapshot stock is not replenished each cycle',()=>{
   assert.equal(result.dataMode,'snapshot-scenario');
   assert.ok(result.operations.some(op=>op.type==='sale'&&op.hour>3));
 });
-test('all positions share the same item/hour market demand',()=>{
+test('purchases and sales share the same limited item/hour market demand',()=>{
   const result=run({startingCopper:50000,hours:2,maxCapitalFraction:.5,marketShare:.5});
-  assert.ok(result.totals.tradesOpened>=2);
+  assert.equal(result.totals.tradesOpened,1);
   const soldAtTwo=result.operations.filter(op=>op.type==='sale'&&op.hour===2).reduce((n,op)=>n+op.quantity,0);
   near(soldAtTwo,.5,1e-8);
+});
+
+test('inventory cap changes purchase sizes when recorded depth and demand allow it',()=>{
+  const input={snapshot:fixture({stock:100,daily:2400}),hours:1,startingCopper:1000000};
+  const small=run({...input,maxPerItem:1}),large=run({...input,maxPerItem:10});
+  assert.equal(small.operations.find(op=>op.type==='buy').quantity,1);
+  assert.equal(large.operations.find(op=>op.type==='buy').quantity,10);
+  assert.ok(large.totals.unitsBought>small.totals.unitsBought);
+});
+
+test('low demand cannot justify a listing whose expected deposit loss exceeds margin',()=>{
+  const result=run({snapshot:fixture({daily:.1,vendor:10000}),hours:24});
+  assert.equal(result.totals.unitsBought,0);
+  assert.ok(result.limits.depositRisk>0);
+});
+
+test('replay preserves recorded depth while old records retain the safe one-unit bound',()=>{
+  const point=stamp=>[stamp,10000,10000,100,10,100,2400,2400,24,100];
+  const history={byItem:{1:{fields:['ask','median','listed','listings','soldHour','vol24','sure24','flowHours','depth5'],markets:{
+    alliance:{points:[point(NOW),point(NOW+HOUR)]},
+    neutral:{points:[point(NOW).map((v,i)=>i===1||i===2?20000:v),point(NOW+HOUR).map((v,i)=>i===1||i===2?20000:v)]},
+  }}}};
+  const input={history,dataMode:'replay',hours:1,startingCopper:1000000,maxPerItem:10};
+  assert.equal(run(input).operations.find(op=>op.type==='buy').quantity,10);
+  const old=structuredClone(history); old.byItem[1].fields.pop();
+  for(const market of Object.values(old.byItem[1].markets)) for(const row of market.points) row.pop();
+  const legacy=run({...input,history:old});
+  assert.equal(legacy.operations.find(op=>op.type==='buy').quantity,1);
+  assert.ok(legacy.warnings.some(w=>w.includes('lack recorded auction depth')));
 });
 test('provided price depth finds only affordable profitable quantity',()=>{
   const result=run({startingCopper:500000,hours:1,books:{'alliance/1':[[10000,1],[30000,9]]}});

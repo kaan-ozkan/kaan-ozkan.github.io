@@ -12,6 +12,23 @@ from test_collector import NOW, STAMP, config, fetcher, payload
 
 
 class HistoryTests(unittest.TestCase):
+    def test_old_checkpoint_migrates_without_inventing_historical_depth(self):
+        snapshot = self.snapshot()
+        prior = update_history(snapshot)
+        prior["fields"] = HISTORY_FIELDS[:-1]
+        for market in prior["markets"].values():
+            for points in market["hours"].values():
+                for point in points:
+                    point.pop()
+        validate_history(prior)
+        later = self.snapshot(stamp=STAMP + 3_600_000, now=NOW + timedelta(hours=1))
+        updated = update_history(later, prior)
+        validate_history(updated)
+        points = updated["markets"]["alliance"]["hours"]["2589"]
+        self.assertIsNone(points[0][-1])
+        self.assertEqual(points[1][-1], later["markets"]["alliance"]["rows"][0][1 + FIELDS.index("depth5")])
+        self.assertEqual(len(prior["markets"]["alliance"]["hours"]["2589"][0]), len(HISTORY_FIELDS))
+
     def test_small_cron_jitter_wait_is_bounded(self):
         snapshot = self.snapshot()
         self.assertEqual(poll_window_wait(snapshot, config(), NOW + timedelta(minutes=59)), 61)

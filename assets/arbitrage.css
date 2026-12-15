@@ -50,3 +50,28 @@ body[data-theme="arbitrage"] .shell{margin-inline:auto;min-width:0}
 
 .arb-table th .arb-secondary-sort{display:block;margin-left:auto;font-size:10px;color:#8da3b4;margin-top:2px}.arb-table th button[data-active="true"]{color:#e2c889}
 .arb-chart-tooltip{max-width:min(360px,calc(100% - 20px));overflow-wrap:anywhere}
+
+/* Static jewel tones and a bounded card share the timer tabs' visual language. */
+body[data-theme="arbitrage"]{--accent:#ffd16e;--accent-2:#be92ff;--accent-3:#a14778;--text:#f4efff;--muted:#b9abc9;--panel:#151020;--border:#594166;background:radial-gradient(ellipse at 50% 0,#392447 0,transparent 65%),linear-gradient(135deg,#0c0715,#1b1026 60%,#100c1c);min-height:100vh}
+body[data-theme="arbitrage"] .shell{width:min(96vw,1640px);padding:24px 28px}
+body[data-theme="arbitrage"]>.shell>.tabs{margin-bottom:18px;padding:6px;background:#1c1329;border-color:#775282;box-shadow:0 4px 20px #08041055}
+body[data-theme="arbitrage"] .tab-button{padding:10px 18px;font-size:13px;color:#d1bbdf}
+body[data-theme="arbitrage"] .tab-button[aria-selected="true"]{background:linear-gradient(125deg,#ffda7a,#ed9e92);color:#271125}
+body[data-theme="arbitrage"] main{border-radius:28px;border-color:#75507c;background:#151020;box-shadow:0 12px 32px #05020b55}
+.arb-sticky{background:#1b1428;border-radius:27px 27px 0 0;border-color:#594166}
+#panel-arbitrage.active,#panel-arbitrage .arb-view:not([hidden]){animation:tabFade 220ms ease-out!important}
+.arb-brand h2{color:#ffdb92;font-family:Georgia,'Times New Roman',serif;font-size:21px;font-weight:700}
+.arb-subtab{color:#c9b8de;font-weight:600}.arb-subtab[aria-selected="true"]{color:#ffdb7c;border-color:#ffd16e;background:#35223f}.arb-subtab:hover{background:#2b203a;color:#fff0cf}
+.arb-button{background:#30233f;border-color:#715781}.arb-button:hover:not(:disabled){background:#443053;border-color:#ac83c6}.arb-primary{background:linear-gradient(120deg,#ffdc83,#eca775);border-color:#ffd784;color:#2b1426;font-weight:700}.arb-primary:hover:not(:disabled){background:#ffe298}
+#panel-arbitrage input:not([type="checkbox"]),#panel-arbitrage select{background:#110e1c;border-color:#594565;border-radius:6px;color:#f4efff}.arb-check input{accent-color:#ffd16e}
+.arb-table-wrap,.sim-ledger{border-radius:9px;border-color:#503c60;scrollbar-color:#77558c #171020}
+.arb-table th,.arb-table th:first-child{background:#30223e;color:#d4c0e4;font-weight:600;border-color:#654775}
+.arb-table td{background:#191322;border-color:#33283f}.arb-table tbody tr:nth-child(even) td{background:#20182c}.arb-table tbody tr:hover td{background:#34233f}
+.arb-item-link{font-weight:600;color:#f1e8ff}.arb-quality-uncommon{color:#57ee68}.arb-quality-rare{color:#58b5ff}.arb-quality-epic{color:#d588ff}.arb-quality-legendary{color:#ff9b45}
+.coin-gold{color:#ffcf45;font-weight:700}.coin-silver{color:#ecf1ff;font-weight:600}.coin-copper{color:#ffa06b;font-weight:600}.coin-mark{width:8px;height:8px;border-color:#fff5}
+.market-alliance{color:#68bdff!important}.market-horde{color:#ff7c94!important}.market-neutral{color:#ffd16a!important}.arb-roi{color:#79e6b1;font-weight:600}.arb-score{font-weight:700}
+.arb-market-card,.sim-result-card,.sim-form,.arb-item-bottom>section{background:#21192e;border-color:#594366;border-radius:10px}.arb-chart{background:#140f20;border-color:#4a385c;border-radius:10px}.arb-vendor-strip{background:#302434;border-color:#69516c;border-radius:9px}
+.sim-run-summary{color:#dec9ed;font-size:13px;line-height:1.6}.sim-result-card.sim-gain{border-color:#397c68;background:#182d2b}.sim-result-card.sim-loss{border-color:#a64b64;background:#341d2b}.sim-gain>small{color:#7ef0ba}.sim-loss>small,.sim-loss .money-sign{color:#ff8eaa}
+.arb-pill.fresh{color:#89eac1;border-color:#386c61}.arb-footer{border-color:#493550}.arb-presets button[aria-pressed="true"]{background:#3c2c46;color:#ffe0a1;border-color:#8c6b8a}
+@media(max-width:700px){body[data-theme="arbitrage"] .shell{width:100%;padding:12px}body[data-theme="arbitrage"] main{border-radius:18px}.arb-sticky{border-radius:17px 17px 0 0}body[data-theme="arbitrage"] .tab-button{font-size:10px;padding:8px 9px}}
+@media(prefers-reduced-motion:reduce){.panel.active,#panel-arbitrage.active,#panel-arbitrage .arb-view{animation:none!important}}

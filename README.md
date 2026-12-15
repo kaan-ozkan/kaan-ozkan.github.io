@@ -35,6 +35,10 @@ Item tabs show local icons, recorded vendor sell/buy prices, current three-marke
 
 Simulation runs in a Web Worker. It reserves deposits before listing, applies AH cuts, loses deposits on expiries, and locks proceeds plus refundable deposits for at least one hour after modeled sales. It separates cash, unsold inventory, deposits, receivables, and profit. Recorded replay uses only observations available at each decision time, with an explicit 200-item liquidity-selected universe; limited coverage shortens replay. A snapshot scenario holds current prices/demand constant without replenishing frozen stock. Expected mode may use fractional expected sales; seeded mode samples reproducible hypothetical demand. Runs and operation ledgers are saved in this browser with IndexedDB (up to ten runs), with export/delete controls. These are planning estimates, not executed transactions or guaranteed returns.
 
+Planning defaults to the current snapshot; historical replay remains selectable. Purchases are bounded by expected demand before expiry/end of the run, and expected sale margin must cover expected forfeited deposits. The per-item limit caps total unsold inventory, including expired stock. Results report purchase limits, actual sizes, and the settings used; changed inputs require a new run. Recorded hourly history now includes near-ask depth. Older checkpoints migrate without inventing historical depth, so those older observations retain a one-unit purchase fallback with a visible explanation.
+
+The auction card shares the timer tabs' plum/gold styling, rounded border and short opacity fade while remaining wider. Backgrounds and shadows are static; reduced-motion preferences disable the fades.
+
 ## Storage and retention
 
 Configure `collector/config.json`:

@@ -1,5 +1,5 @@
 import { ROUTES, MARKET_NAMES, getMarketIndex, opportunities, filterRows, sortRows,
-  estimateDeposit, salesPerDay, assessPrice, acquisitionCost, median } from './arbitrage-model.js?v=20261215-workspace';
+  estimateDeposit, salesPerDay, assessPrice, acquisitionCost, median } from './arbitrage-model.js?v=20261215-colors2';
 
 const HOUR = 3600000;
 const finite = value => typeof value === 'number' && Number.isFinite(value);
@@ -54,7 +54,7 @@ export function replayFrames(history, catalogSnapshot) {
       buckets.set(bucket, Math.max(buckets.get(bucket) || 0, row[0]));
     }
   }
-  const fields = ['ask','median','listed','listings','soldHour','vol24','sure24','flowHours'];
+  const fields = ['ask','median','listed','listings','soldHour','vol24','sure24','flowHours','depth5'];
   const frames = [];
   for (const [bucket, maximum] of [...buckets].sort((a, b) => a[0] - b[0])) {
     const markets = Object.fromEntries(MARKET_NAMES.map(name => [name, {
@@ -66,7 +66,7 @@ export function replayFrames(history, catalogSnapshot) {
       const points = (source.points || []).filter(row => finite(row[0]) && row[0] <= maximum);
       const current = points.filter(row => Math.floor(row[0] / HOUR) === bucket).at(-1);
       if (!current) continue; // Absence is unknown; never fill from a future/current ask.
-      const sourceFields = historyItem.fields || fields;
+      const sourceFields = historyItem.fields || fields.slice(0, 8);
       const stats = Object.fromEntries(sourceFields.map((field, index) => [field, current[index + 1] ?? null]));
       markets[name].rows.push([Number(id), ...fields.map(field => stats[field] ?? null)]);
       markets[name].snapshot = Math.max(markets[name].snapshot, current[0]);
@@ -142,7 +142,8 @@ export function simulateTrades(input) {
     unitsBought: 0, unitsSold: 0, tradesOpened: 0 };
   let current = useReplay ? frames[0].snapshot : input.snapshot;
   let previousDemandStamp = current.markets[destination].snapshot;
-  let skippedUnknownDeposit = false, hitTradeLimit = false;
+  let skippedUnknownDeposit = false, hitTradeLimit = false, missingDepth = false;
+  const limits = { inventory: 0, depth: 0, demand: 0, capital: 0, depositRisk: 0 };
   const log = (type, hour, position, quantity, cashDeltaCopper = 0, extra = {}) => operations.push({
     index: operations.length + 1, type, hour, time: startTime + hour * HOUR,
     positionId: position.id, itemId: position.itemId, itemName: position.item.name,
@@ -251,6 +252,7 @@ export function simulateTrades(input) {
         const daily = trade.estimatedSalesPerDay;
         if (!(daily > 0) || !(trade.sell.flowHours >= 18)) continue;
         const depth = Math.floor(Math.min(trade.buy.listed, trade.buy.depth5 ?? 1));
+        if (trade.buy.depth5 == null) missingDepth = true;
         if (!(depth > 0)) continue;
         const key = `${source}/${trade.id}`;
         let budget = budgets.get(key);
@@ -276,8 +278,17 @@ export function simulateTrades(input) {
         const netUnit = trade.sellPrice - Math.floor(trade.sellPrice * fee) - allInUnit;
         if (netUnit < options.minProfitCopper || netUnit / allInUnit * 100 < options.minRoi) continue;
         const capitalLimit = Math.min(cash, options.startingCopper * options.maxCapitalFraction);
-        let quantity = Math.min(Math.floor(options.maxPerItem - held), Math.floor(budget.available),
-          Math.floor(capitalLimit / Math.max(1, allInUnit + depositOne)));
+        // Avoid buying more stock than our share of demand can absorb before
+        // expiry/end of the run. Existing listed stock shares that demand.
+        const saleHours = Math.min(options.listingDurationHours, hours - hour);
+        const expectedDemand = daily / 24 * options.marketShare * saleHours;
+        const listed = positions.filter(p => p.itemId === trade.id && alive(p) && p.status === 'listed').reduce((n, p) => n + p.remaining, 0);
+        const remainingDemand = Math.max(0, expectedDemand - listed);
+        const caps = { inventory: Math.floor(options.maxPerItem - held), depth: Math.floor(budget.available),
+          demand: remainingDemand >= 1 ? Math.floor(remainingDemand + EPS) : remainingDemand > EPS ? 1 : 0,
+          capital: Math.floor(capitalLimit / Math.max(1, allInUnit + depositOne)) };
+        let quantity = Math.min(...Object.values(caps));
+        for (const [reason, cap] of Object.entries(caps)) if (cap === quantity) limits[reason]++;
         if (!(quantity > 0)) continue;
         const book = !useReplay ? input.books?.[key] : null;
         let purchase;
@@ -297,6 +308,10 @@ export function simulateTrades(input) {
         if (!quantity || !purchase) continue;
         const deposit = estimateDeposit(trade, destination, quantity, { durationHours: options.listingDurationHours, depositRate: options.depositRate });
         const cost = purchase.costCopper + options.costCopper * quantity;
+        const expectedSold = Math.min(quantity, Math.max(0, expectedDemand - listed));
+        const expectedMargin = expectedSold * (trade.sellPrice * (1 - fee) - cost / quantity);
+        const expectedLostDeposit = deposit * (1 - expectedSold / quantity);
+        if (expectedMargin <= expectedLostDeposit) { limits.depositRisk++; continue; }
         const actualUnitCost = cost / quantity;
         const actualNet = trade.sellPrice - Math.floor(trade.sellPrice * fee) - actualUnitCost;
         if (actualNet < options.minProfitCopper || actualNet / actualUnitCost * 100 < options.minRoi) continue;
@@ -320,6 +335,7 @@ export function simulateTrades(input) {
   }
 
   if (skippedUnknownDeposit) warnings.push('Items with unknown vendor sell values were skipped because their deposits cannot be estimated safely.');
+  if (missingDepth) warnings.push('Some historical observations lack recorded auction depth: those purchases are limited to one unit. Increasing the inventory cap cannot override unknown depth. New collections retain depth.');
   if (hitTradeLimit) warnings.push(`The ${options.maxTrades}-trade planning limit was reached; subsequent purchases were skipped.`);
   if (!totals.tradesOpened) warnings.push('No purchases met the capital, liquidity, margin, depth, and deposit requirements.');
   const final = portfolio(hours);
@@ -343,7 +359,7 @@ export function simulateTrades(input) {
   }));
   return {
     schemaVersion: 1, mode: options.mode, dataMode, hours, requestedHours: options.hours,
-    startTime, endTime: startTime + hours * HOUR, totals, operations, equityCurve: curve, inventory,
+    startTime, endTime: startTime + hours * HOUR, totals, operations, equityCurve: curve, inventory, limits,
     assumptions: {
       route: options.route, marketShare: options.marketShare, maxPerItem: options.maxPerItem,
       maxCapitalFraction: options.maxCapitalFraction, listingDurationHours: options.listingDurationHours,
@@ -352,6 +368,7 @@ export function simulateTrades(input) {
       settlement: 'Sale proceeds and the refundable deposit remain unavailable for at least one hour after sale.',
       depth: 'Without a supplied book, buys are capped to depth within 5% and charged at that band’s upper edge; absent depth allows at most one unit.',
       stock: 'Frozen stock is never replenished; replay adds only observed positive stock increases.',
+      sizing: 'Purchases respect unsold inventory, recorded depth, available capital and expected demand before expiry/end of run. Expected forfeited deposits must be covered by expected sale margin.',
       valuation: 'Unsold stock is valued no higher than acquisition cost; conservative current proceeds can mark it down. Pending mail is separate from spendable cash.',
       sales: 'Provider-inferred unit flow scaled by the chosen market share; cancellations and expiries are not proven sales.',
       vendorMetadata: 'Current vendor values are held constant; vendor availability is not assumed.',
