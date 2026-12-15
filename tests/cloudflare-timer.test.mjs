@@ -28,7 +28,7 @@ test('overdue status dispatches the main timer with correct scope and no redirec
   assert.equal(calls[1].url,'https://api.github.com/repos/kaan-ozkan/kaan-ozkan.github.io/actions/workflows/auction-timer.yml/dispatches');
   assert.deepEqual(JSON.parse(calls[1].options.body),{ref:'main',inputs:{force:'false'}});
   assert.equal(calls[1].options.headers.Authorization,'Bearer test-only-credential');
-  assert.equal(calls[1].options.redirect,'error');
+  assert.equal(calls[1].options.redirect,'manual');
   assert.ok(!JSON.stringify(result).includes(env.GITHUB_TOKEN));
 });
 test('missing or unavailable status asks Actions to recover',async()=>{

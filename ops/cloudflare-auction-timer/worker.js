@@ -16,9 +16,11 @@ export async function checkAndDispatch(env, fetcher = fetch, now = Date.now()) {
   const repository = env.GITHUB_REPOSITORY || 'kaan-ozkan/kaan-ozkan.github.io';
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('Invalid repository configuration');
   let status;
+  // Workers supports manual redirects without an additional compatibility
+  // flag. Never forward the GitHub credential to a redirect destination.
   try {
     const response = await fetcher(`https://kaan-ozkan.github.io/data/status.json?clock=${Math.floor(now / 60000)}`,
-      { headers: { 'Cache-Control': 'no-cache' }, redirect: 'error', signal: AbortSignal.timeout(20000) });
+      { headers: { 'Cache-Control': 'no-cache' }, redirect: 'manual', signal: AbortSignal.timeout(20000) });
     if (response.ok) status = await response.json();
   } catch { /* Let the Actions timer attempt recovery of a missing publication. */ }
   const decision = refreshDue(status, now);
@@ -27,7 +29,7 @@ export async function checkAndDispatch(env, fetcher = fetch, now = Date.now()) {
   const verification = typeof env.VERIFY_UNTIL === 'string' && Date.parse(env.VERIFY_UNTIL) > now;
   if (!decision.due && !verification) return { action: 'skipped', ...decision };
   const response = await fetcher(`https://api.github.com/repos/${repository}/actions/workflows/auction-timer.yml/dispatches`, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
+    method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(20000),
     headers: { Authorization: `Bearer ${env.GITHUB_TOKEN}`, 'User-Agent': 'ForeverAuctionClock/1.0',
       Accept: 'application/vnd.github+json', 'Content-Type': 'application/json', 'X-GitHub-Api-Version': '2022-11-28' },
     body: JSON.stringify({ ref: 'main', inputs: { force: 'false' } }),
