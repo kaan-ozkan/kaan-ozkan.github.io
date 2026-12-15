@@ -1,7 +1,8 @@
-import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261215-margin6';
-import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261215-margin6';
-import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261215-margin6';
-import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261215-margin6';
+import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261216-inline7';
+import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261216-inline7';
+import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261216-inline7';
+import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261216-inline7';
+import { priceHistory } from './history-model.js?v=20261216-inline7';
 
 const $ = id => document.getElementById(id);
 const HOUR = 3600000;
@@ -11,6 +12,7 @@ let filtered = [], loading = false, loadedAt = 0, lastEtag = '', lastPayloadVers
 let searchTimer, searchSelection = -1, searchMatches = [], searchQuery = '', currentHistory, currentDetails = {}, itemRequest = 0;
 let simulationWorker, simulationRequest = 0, currentRun = null, runRecords = [], ledgerLimit = 200;
 const baseCache = new Map(), sortedCache = new Map(), detailCache = new Map(), historyCache = new Map();
+const inlineHistories = new Map();
 let historyForSimulation, historyForSimulationVersion;
 let itemTabSignature = '';
 let resizeTimer, pricingMode = 'conservative', checkingPublication = false, publishedRevision = '', pageCheckedAt = 0;
@@ -37,6 +39,80 @@ function itemLink(row, { small = false } = {}) {
   link.append(itemIcon(meta, small ? 22 : 28));
   const name = create('span', '', row.name || meta.name); name.append(create('small', '', `${meta.category} · #${row.id}`)); link.append(name);
   return link;
+}
+
+function itemNameWithChart(value) {
+  const host = create('div', 'arb-item-name'), button = create('button', 'arb-chart-toggle');
+  const key = `${view}/${value.id}`, state = inlineHistories.get(key);
+  button.type = 'button'; button.dataset.inlineHistory = value.id;
+  button.setAttribute('aria-expanded', String(Boolean(state)));
+  button.setAttribute('aria-controls', `arb-inline-${view}-${value.id}`);
+  button.setAttribute('aria-label', `Price history for ${value.name}`); button.title = 'Expand price history';
+  button.textContent = state ? '▴' : '▾';
+  if (state) state.button = button;
+  button.addEventListener('click', () => {
+    const opened = inlineHistories.get(key);
+    if (opened) { closeInlineHistory(opened); return; }
+    const state = createInlineHistory(value.id, key, button);
+    inlineHistories.set(key, state); button.closest('tr').after(state.row);
+    button.setAttribute('aria-expanded', 'true'); button.textContent = '▴'; loadInlineHistory(state);
+  });
+  host.append(itemLink(value), button); return host;
+}
+
+function closeInlineHistory(state) {
+  state.request++; inlineHistories.delete(state.key); state.row.remove();
+  state.button.setAttribute('aria-expanded', 'false'); state.button.textContent = '▾';
+}
+
+function createInlineHistory(id, key, button) {
+  const row = create('tr', 'arb-inline-history-row'), container = cell(row, ''), panel = create('section', 'arb-inline-history');
+  container.colSpan = view === 'market' ? 11 : 10; panel.id = `arb-inline-${view}-${id}`;
+  const heading = create('div', 'arb-inline-heading'), title = create('h4', '', `${item(id).name} · price history`);
+  title.id = `${panel.id}-title`; panel.setAttribute('aria-labelledby', title.id);
+  const controls = create('div', 'arb-chart-controls');
+  const select = (caption, values, selected, name) => {
+    const label = create('label', '', caption), input = create('select'); input.dataset.inlineControl = name;
+    for (const [value, text] of values) { const option = create('option', '', text); option.value = value; input.append(option); }
+    input.value = selected; label.append(input); controls.append(label); return input;
+  };
+  const range = select('Range', [[24, '24 hours'], [72, '3 days'], [168, '7 days'], [720, '30 days']], 24, 'range');
+  const interval = select('Interval', [[1, 'Hourly'], [6, '6-hour close'], [24, 'Daily close']], 1, 'interval');
+  const retry = create('button', 'arb-text-button', 'Retry history'); retry.type = 'button'; retry.hidden = true;
+  const close = create('button', 'arb-text-button', 'Close chart'); close.type = 'button';
+  controls.append(retry, close); heading.append(title, controls);
+  const chart = create('div', 'arb-chart'), status = create('p', 'arb-muted'); status.setAttribute('role', 'status');
+  panel.append(heading, chart, status); container.append(panel);
+  const state = { id, key, button, row, panel, chart, status, retry, hours: 24, interval: 1, coverage: 0, request: 0, details: {}, own: null };
+  range.addEventListener('change', () => { state.hours = Number(range.value); if (state.coverage >= state.hours && !state.loading) renderInlineHistory(state); else loadInlineHistory(state); });
+  interval.addEventListener('change', () => { state.interval = Number(interval.value); renderInlineHistory(state); });
+  retry.addEventListener('click', () => { historyCache.delete(`${snapshot.fingerprint}/${id}`); loadInlineHistory(state); });
+  close.addEventListener('click', () => { closeInlineHistory(state); state.button.focus({ preventScroll: true }); });
+  return state;
+}
+
+function renderInlineHistory(state) {
+  if (!state.row.isConnected) return;
+  const wrap = state.row.closest('.arb-table-wrap'); state.panel.style.width = `${Math.max(250, wrap.clientWidth - 28)}px`;
+  const history = priceHistory({ collected: state.own, details: state.details, snapshot, itemId: state.id, hours: state.hours, intervalHours: state.interval });
+  drawHistory(state.chart, history.series, { intervalHours: state.interval, emptyText: state.loading ? 'Loading price history…' : 'No recorded prices in this range.' });
+  const interval = state.interval === 1 ? 'Hourly prices' : `${state.interval}-hour closing prices`;
+  state.status.textContent = `${interval} · ${formatCount(history.count)} observations · your local time. Missing hours stay unknown.${history.dailyCount ? ' Older daily summaries are included where hourly data is unavailable.' : ''}${state.loading ? ' Loading market history…' : ''}${state.failures ? ` ${state.failures} history source(s) unavailable; showing available observations.` : ''}`;
+  state.retry.hidden = !state.failures; state.retry.disabled = state.loading;
+}
+
+async function loadInlineHistory(state) {
+  const request = ++state.request, version = snapshot.fingerprint, hours = state.hours;
+  if (state.version !== version) { state.own = null; state.details = {}; state.coverage = 0; }
+  state.version = version; state.loading = true; state.failures = 0; renderInlineHistory(state);
+  const valid = () => inlineHistories.get(state.key) === state && request === state.request && version === snapshot.fingerprint;
+  const own = getCollectedHistory(state.id).then(data => { if (valid()) { state.own = data; renderInlineHistory(state); } return data; });
+  const sources = await Promise.allSettled(MARKET_NAMES.map(async name => ({ name, data: await getDetail(name, state.id, hours) })));
+  const collected = await own;
+  if (!valid()) return;
+  state.details = {}; state.failures = collected ? 0 : 1;
+  for (const source of sources) { if (source.status === 'fulfilled') state.details[source.value.name] = source.value.data; else state.failures++; }
+  state.coverage = hours; state.loading = false; renderInlineHistory(state);
 }
 
 function clearCalculations() { baseCache.clear(); sortedCache.clear(); lastRendered = ''; renderVersion++; }
@@ -81,10 +157,12 @@ function renderTables() {
   const visible = filtered.slice(page * pageSize(), (page + 1) * pageSize());
   const signature = `${view}/${renderVersion}/${sort}/${direction}/${marketSort}/${marketDirection}/${visible.map(row => row.id).join(',')}`;
   if (signature !== lastRendered) {
+    const keys = new Set(visible.map(row => `${view}/${row.id}`));
+    for (const state of inlineHistories.values()) if (!keys.has(state.key)) closeInlineHistory(state);
     const fragment = document.createDocumentFragment();
     for (const value of visible) {
       const row = create('tr'); row.dataset.item = value.id;
-      cell(row, itemLink(value), 'arb-name-col');
+      cell(row, itemNameWithChart(value), 'arb-name-col');
       if (view === 'opportunities') {
         const buy = cell(row, moneyNode(value.buyPrice), `market-${value.source}`); buy.title = `${MARKET_LABELS[value.source]} · ${formatCount(value.buy.listed)} units listed`;
         const sale = cell(row, moneyNode(value.sellPrice), `market-${value.destination}`); sale.title = `Current ask ${moneyText(value.sell.ask)}; conservative reference ${moneyText(value.conservativeSellPrice)}; conservative net ${moneyText(value.conservativeProfit)}. ${value.riskReasons.join('. ')}`;
@@ -114,10 +192,14 @@ function renderTables() {
         cell(row, moneyNode(value.vendorCopper));
       }
       fragment.append(row);
+      const expanded = inlineHistories.get(`${view}/${value.id}`); if (expanded) fragment.append(expanded.row);
     }
     const tbody = view === 'market' ? $('arb-market-rows') : $('arb-rows');
     if (!visible.length) { const row = create('tr'); const empty = cell(row, 'No items match these filters. Try Wide scan or lower the minimum order counts.', 'arb-empty'); empty.colSpan = view === 'market' ? 11 : 10; fragment.append(row); }
     tbody.replaceChildren(fragment); lastRendered = signature;
+    for (const state of inlineHistories.values()) {
+      if (state.version !== snapshot.fingerprint) loadInlineHistory(state); else renderInlineHistory(state);
+    }
   }
   $('arb-match-count').textContent = formatCount(filtered.length);
   $('arb-page-label').textContent = filtered.length ? `${page * pageSize() + 1}–${Math.min((page + 1) * pageSize(), filtered.length)} of ${formatCount(filtered.length)}` : '0 matches';
@@ -295,11 +377,12 @@ function updateSearch() {
   else $('arb-search').removeAttribute('aria-activedescendant');
 }
 
-async function getDetail(name, id) {
-  const key = `${snapshot.markets[name].key}/${snapshot.markets[name].snapshot}/${id}/${Math.floor(Date.now() / HOUR)}`;
+async function getDetail(name, id, hours = 720) {
+  const prefix = `${snapshot.markets[name].key}/${snapshot.markets[name].snapshot}/${id}/`, key = `${prefix}${hours}`;
+  for (const cachedHours of [24, 72, 168, 720]) if (cachedHours >= hours && detailCache.has(`${prefix}${cachedHours}`)) return detailCache.get(`${prefix}${cachedHours}`);
   if (detailCache.size > 120) detailCache.delete(detailCache.keys().next().value);
   if (!detailCache.has(key)) {
-    detailCache.set(key, fetch(`https://auctionhouse.tk.gg/api/m/${snapshot.markets[name].key}/item/${id}?hours=720`, { signal: AbortSignal.timeout(30000) }).then(async response => {
+    detailCache.set(key, fetch(`https://auctionhouse.tk.gg/api/m/${snapshot.markets[name].key}/item/${id}?hours=${hours}&v=${snapshot.markets[name].snapshot}`, { signal: AbortSignal.timeout(30000) }).then(async response => {
       if (!response.ok) throw new Error(`${MARKET_LABELS[name]} detail unavailable (${response.status})`);
       const data = await response.json();
       if (data.item?.id !== id || data.house?.key !== snapshot.markets[name].key) throw new Error('Item history returned a different item or market.');
@@ -313,10 +396,10 @@ async function getCollectedHistory(id) {
   const key = `${snapshot.fingerprint}/${id}`;
   if (historyCache.size > 100) historyCache.delete(historyCache.keys().next().value);
   if (!historyCache.has(key)) {
-    historyCache.set(key, fetch(`${localDataUrl(snapshot.history?.baseUrl, 'data/history/')}${id}.json`, { signal: AbortSignal.timeout(30000) }).then(async response => {
+    historyCache.set(key, fetch(`${localDataUrl(snapshot.history?.baseUrl, 'data/history/')}${id}.json?v=${encodeURIComponent(snapshot.fingerprint)}`, { signal: AbortSignal.timeout(30000) }).then(async response => {
       if (!response.ok) return null;
       const data = await response.json(); return data.itemId === id ? data : null;
-    }).catch(() => null));
+    }).catch(() => { historyCache.delete(key); return null; }));
   }
   return historyCache.get(key);
 }
@@ -452,7 +535,7 @@ async function runSimulation(event) {
       input.history = historyForSimulation;
     }
     if (request !== simulationRequest) return;
-    const worker = new Worker('assets/simulation-worker.js?v=20261215-margin6', { type: 'module' }); simulationWorker = worker;
+    const worker = new Worker('assets/simulation-worker.js?v=20261216-inline7', { type: 'module' }); simulationWorker = worker;
     worker.onmessage = async ({ data }) => {
       if (request !== simulationRequest) return;
       worker.terminate(); simulationWorker = null; $('sim-run').disabled = false; $('sim-cancel').hidden = true;
@@ -569,6 +652,7 @@ window.addEventListener('focus', () => { if (active()) checkPublication(); });
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
+    for (const state of inlineHistories.values()) renderInlineHistory(state);
     if (view === 'item' && snapshot) renderItemChart();
     if (view === 'simulation' && currentRun) {
       const chart = $('sim-results').querySelector('.arb-chart');

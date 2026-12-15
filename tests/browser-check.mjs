@@ -65,7 +65,7 @@ try {
   const now=Date.now();
   let latest=makeWorkspaceFixture(now-74*60000), latestRequests=0, statusRequests=0, missingData=false;
   for(const item of Object.values(latest.items)) item.iconPath='data/icons/000000000000000000000000.jpg';
-  const externalDetails=[];
+  const externalDetails=[]; let inlineFailure=false;
   await context.route('**/data/latest.json*',async route=>{
     latestRequests++;
     if(missingData)return route.fulfill({status:404,body:'not collected'});
@@ -88,7 +88,8 @@ try {
   await context.route('**/data/icons/*',route=>route.fulfill({status:200,contentType:'image/png',body:tinyPng}));
   await context.route('https://auctionhouse.tk.gg/api/m/*/item/*',route=>{
     const url=new URL(route.request().url()),parts=url.pathname.split('/');
-    const key=parts[3],itemId=Number(parts.at(-1));externalDetails.push({key,itemId});
+    const key=parts[3],itemId=Number(parts.at(-1));externalDetails.push({key,itemId,hours:Number(url.searchParams.get('hours'))});
+    if (inlineFailure && itemId===14342) return route.fulfill({status:503,body:'Temporary history outage'});
     return responseFor(route,makeDetailFixture(key,itemId,now));
   });
   const page=await context.newPage(),errors=[];
@@ -139,6 +140,40 @@ try {
   assert.ok(await page.locator('#arb-rows .coin-copper').count()>0);
   assert.ok(await page.locator('#arb-rows .money[aria-label]').count()>0);
   assert.ok(!(await page.locator('#arb-rows .money').allTextContents()).some(text=>text.includes('0.6658')),'Prices should use coin units, not decimal gold');
+
+  // Inline history is lazy, stays in this list, and fetches longer ranges only
+  // when requested. Changing the interval and reopening reuse cached history.
+  assert.equal(externalDetails.length,0,'Collapsed rows must not load item history');
+  const listHash=await page.evaluate(()=>location.hash), itemTabsBefore=await page.locator('[data-item-tab]').count();
+  const toggle=page.locator('#arb-rows button[data-inline-history="3427"]');
+  await toggle.click();
+  const inline=page.locator('#arb-inline-opportunities-3427');
+  await inline.locator('svg').waitFor();
+  await page.waitForFunction(()=>!document.querySelector('#arb-inline-opportunities-3427 [role="status"]').textContent.includes('Loading'));
+  assert.equal(await inline.locator('[data-inline-control="range"]').inputValue(),'24');
+  assert.equal(await inline.locator('[data-inline-control="interval"]').inputValue(),'1');
+  assert.equal(externalDetails.length,3);assert.ok(externalDetails.every(call=>call.hours===24));
+  assert.equal(await page.evaluate(()=>location.hash),listHash);
+  assert.equal(await page.locator('[data-item-tab]').count(),itemTabsBefore);
+  assert.equal(await inline.locator('.arb-chart-legend span').count(),3);
+  await inline.locator('[data-inline-control="range"]').selectOption('168');
+  await page.waitForFunction(()=>document.querySelector('#arb-inline-opportunities-3427 [role="status"]').textContent.includes('Hourly prices') && !document.querySelector('#arb-inline-opportunities-3427 [role="status"]').textContent.includes('Loading'));
+  assert.equal(externalDetails.length,6);
+  await inline.locator('[data-inline-control="interval"]').selectOption('24');
+  assert.match(await inline.locator('[role="status"]').innerText(),/24-hour closing prices/);
+  assert.equal(externalDetails.length,6);
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await page.waitForTimeout(150);
+  const chartBox=await inline.locator('.arb-chart').boundingBox();assert.ok(chartBox.width<390,'Inline chart must fit the visible mobile table viewport');
+  await page.screenshot({path:'.local/inline-history-mobile.png',fullPage:true});
+  await page.setViewportSize({width:1440,height:1000});await page.waitForTimeout(150);
+  await page.screenshot({path:'.local/inline-history-desktop.png'});
+  await toggle.click();assert.equal(await inline.count(),0);
+  await toggle.click();await inline.locator('svg').waitFor();
+  await page.waitForFunction(()=>!document.querySelector('#arb-inline-opportunities-3427 [role="status"]').textContent.includes('Loading'));
+  assert.equal(externalDetails.length,6,'Reopening should reuse cached history');
+  await toggle.click();
 
   // Order-count filters operate on auctions, not total unit inventory.
   for(const [id,value] of [['arb-profit',0],['arb-roi',0],['arb-volume',0],['arb-buy-orders',0],['arb-sell-orders',0],['arb-max-supply',0]]) await setControl(page,id,value);
@@ -210,6 +245,22 @@ try {
   assert.equal(page.url(),selectedItemUrl,'Submitting an empty search must not reopen a stale result');
   await page.locator('#arb-tab-market').click();
   await page.waitForSelector('#arb-market-rows a[data-item-id="3427"]');
+
+  // All markets supports the same keyboard disclosure, with local-history
+  // fallback and an explicit retry when provider history temporarily fails.
+  await page.locator('#arb-market-rows button[data-inline-history="3427"]').press('Enter');
+  const marketInline=page.locator('#arb-inline-market-3427');await marketInline.locator('svg').waitFor();
+  await marketInline.getByRole('button',{name:'Close chart'}).click();assert.equal(await marketInline.count(),0);
+  inlineFailure=true;
+  await page.locator('#arb-market-rows button[data-inline-history="14342"]').click();
+  const fallback=page.locator('#arb-inline-market-14342');
+  await page.waitForFunction(()=>document.querySelector('#arb-inline-market-14342 [role="status"]')?.textContent.includes('3 history source(s) unavailable'));
+  assert.equal(await fallback.locator('.arb-chart-legend span').count(),3);
+  assert.ok(await fallback.locator('svg path').count()>0,'Collected history must remain visible during a provider outage');
+  inlineFailure=false;
+  await fallback.getByRole('button',{name:'Retry history'}).click();
+  await page.waitForFunction(()=>{const text=document.querySelector('#arb-inline-market-14342 [role="status"]')?.textContent;return text && !text.includes('Loading') && !text.includes('unavailable');});
+  await fallback.getByRole('button',{name:'Close chart'}).click();
 
   // Real item links create routable, persistent internal tabs and all-market charts.
   const shirt=page.locator('#arb-market-rows a[data-item-id="3427"]').first();

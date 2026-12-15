@@ -1,4 +1,4 @@
-import { formatTime, formatEstimate, moneyText } from './ui-money.js?v=20261215-margin6';
+import { formatTime, formatEstimate, moneyText } from './ui-money.js?v=20261216-inline7';
 export const MARKET_COLORS = { alliance: '#80b9ed', horde: '#e39196', neutral: '#d9bd70' };
 export const MARKET_LABELS = { alliance: 'Alliance', horde: 'Horde', neutral: 'Blackwater' };
 const SVG = 'http://www.w3.org/2000/svg';
@@ -9,7 +9,7 @@ function element(name, attributes, text) {
   return node;
 }
 
-export function drawHistory(host, series, { metric = 'ask', labels = MARKET_LABELS, emptyText = 'No recorded observations are available for this range.' } = {}) {
+export function drawHistory(host, series, { metric = 'ask', labels = MARKET_LABELS, intervalHours = 1, emptyText = 'No recorded observations are available for this range.' } = {}) {
   host.replaceChildren();
   const entries = Object.entries(series).map(([name, points]) => [name, points.filter(point => Number.isFinite(point.t) && Number.isFinite(point[metric]) && point[metric] >= 0).sort((a, b) => a.t - b.t)]);
   const all = entries.flatMap(([, points]) => points);
@@ -33,14 +33,15 @@ export function drawHistory(host, series, { metric = 'ask', labels = MARKET_LABE
     if (!points.length) continue;
     const sampled = points.length > 800 ? points.filter((_, i) => i % Math.ceil(points.length / 800) === 0 || i === points.length - 1) : points;
     let d = '', previous;
-    for (const point of sampled) {
+    const gap = (a, b) => Math.max(a?.daily || b?.daily ? 36 : 3, intervalHours * 1.5) * 3600000;
+    for (const [i, point] of sampled.entries()) {
       // Break genuine gaps; daily summaries intentionally use larger spacing.
-      const expectedGap = point.daily || previous?.daily ? 36 * 3600000 : 3 * 3600000;
-      d += `${previous && point.t - previous.t <= expectedGap ? 'L' : 'M'}${x(point.t).toFixed(1)},${y(point[metric]).toFixed(1)} `;
+      const connected = previous && point.t - previous.t <= gap(point, previous), next = sampled[i + 1];
+      d += `${connected ? 'L' : 'M'}${x(point.t).toFixed(1)},${y(point[metric]).toFixed(1)} `;
+      if (!connected && (!next || next.t - point.t > gap(point, next))) svg.append(element('circle', { cx: x(point.t), cy: y(point[metric]), r: 3, fill: MARKET_COLORS[name] }));
       previous = point;
     }
     svg.append(element('path', { d, fill: 'none', stroke: MARKET_COLORS[name], 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }));
-    if (points.length === 1) svg.append(element('circle', { cx: x(points[0].t), cy: y(points[0][metric]), r: 4, fill: MARKET_COLORS[name] }));
   }
   const crosshair = element('line', { x1: 0, x2: 0, y1: top, y2: H - bottom, stroke: '#94a1af', 'stroke-dasharray': '3 3', visibility: 'hidden' }); svg.append(crosshair);
   const tooltip = document.createElement('div'); tooltip.className = 'arb-chart-tooltip'; tooltip.hidden = true;
