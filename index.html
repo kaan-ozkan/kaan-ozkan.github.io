@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Cem Manit / Ballin 3 / Arbitrage</title>
-  <link rel="stylesheet" href="assets/arbitrage.css?v=20261216-inline7" />
+  <title>Mashi Vibin'</title>
+  <link rel="stylesheet" href="assets/arbitrage.css?v=20261216-depth8" />
   <style>
     :root {
       --bg-1: #09030f;
@@ -481,6 +481,20 @@
             <label>Sort by<select id="arb-sort"><option value="score">Risk-adjusted score</option><option value="profit">Net margin / unit</option><option value="roi">ROI</option><option value="volume">Estimated units / day</option><option value="buyOrders">Buy-side orders</option><option value="sellOrders">Sell-side orders</option><option value="supplyDays">Days of supply</option><option value="name">Item name</option></select></label>
           </form>
           <div class="arb-filter-bottom"><div class="arb-presets" aria-label="Filter presets"><button type="button" data-preset="balanced" aria-pressed="true">Balanced</button><button type="button" data-preset="liquid" aria-pressed="false">Liquid markets</button><button type="button" data-preset="wide" aria-pressed="false">Wide scan</button><button type="button" data-preset="joker" aria-pressed="false">Joker</button></div><label class="arb-check"><input id="arb-hide-suspicious" type="checkbox" checked /> Hide inflated prices</label><label class="arb-check"><input id="arb-quiet" type="checkbox" checked /> Hide quiet / unknown demand</label><details class="arb-advanced"><summary>More filters &amp; costs</summary><div class="arb-advanced-grid"><label>Max. days of supply<input id="arb-max-supply" type="number" min="0" step="1" placeholder="Any" /></label><label>Minimum confidence<select id="arb-confidence"><option value="">Any</option><option value="Medium">Medium</option><option value="Higher">Higher</option></select></label><label>Destination cut (%)<input id="arb-fee" type="number" min="0" max="99" step="0.1" value="15" /></label><label>Other cost / unit (gold)<input id="arb-cost" type="number" min="0" step="0.01" value="0" /></label><label class="arb-check"><input id="arb-vendor-only" type="checkbox" /> Below vendor sell value</label><p>Order counts are auctions, not item quantities. Net margins include the selected cut and your cost allowance, before forfeited deposits. The simulation models deposit reservations and losses.</p></div></details></div>
+          <div class="arb-depth-tools" aria-label="Price depth filters">
+            <label>Near ask: +<input id="arb-depth-percent" type="number" min="0" max="1000" step="1" value="5" />%</label>
+            <label>Units near ask ≥<input id="arb-depth-min" type="number" min="0" step="1" value="0" /></label>
+            <label>In<select id="arb-depth-scope"><option value="neutral">Blackwater</option><option value="alliance">Alliance</option><option value="horde">Horde</option><option value="buy">Route buy market</option><option value="both">Both route markets</option></select></label>
+            <label class="arb-check" title="Keep uncertain counts until their order book is checked. Proven insufficient quantities are always filtered out."><input id="arb-depth-unchecked" type="checkbox" checked /> Keep unchecked</label>
+            <small>5% counts come with the snapshot. Click a count to check other bands; ≥ means a confirmed minimum.</small>
+          </div>
+          <div id="arb-market-comparison" class="arb-depth-tools arb-market-comparison" hidden>
+            <label>Blackwater<select id="arb-gap-direction"><option value="any">All prices</option><option value="cheaper">Cheaper</option><option value="higher">More expensive</option></select></label>
+            <label>Compared with<select id="arb-gap-faction"><option value="both">Both factions</option><option value="alliance">Alliance</option><option value="horde">Horde</option></select></label>
+            <label>Difference ≥<input id="arb-gap-min" type="number" min="0" max="10000" step="1" value="10" />%</label>
+            <label>Rank differences<select id="arb-gap-sort"><option value="column">Use column sort</option><option value="alliance-discount">BW discount vs Alliance</option><option value="horde-discount">BW discount vs Horde</option><option value="alliance-premium">BW premium vs Alliance</option><option value="horde-premium">BW premium vs Horde</option></select></label>
+            <small><span class="arb-gap-cheaper">↓ cheaper</span> · <span class="arb-gap-higher">↑ higher</span> · A / H = faction comparison, before fees</small>
+          </div>
         </div>
         <div id="arb-joker-info" class="arb-joker-info" hidden><span>Joker uses current asks without a historical cap. Compare the reference, choose a resale target, and review price spikes.</span><label>Resale target (% of ask)<input id="arb-joker-target" type="number" min="1" max="100" step="0.1" value="100" /></label></div>
         <section id="arb-view-opportunities" class="arb-view" role="tabpanel" aria-labelledby="arb-tab-opportunities">
@@ -665,7 +679,7 @@
       document.dispatchEvent(new CustomEvent('tabchange', { detail: { tab: tabName } }));
       updateAllTimers();
       if (tabName === 'arbitrage' && !arbitrageBoot) {
-        arbitrageBoot = import('./assets/arbitrage.js?v=20261216-inline7').catch((error) => {
+        arbitrageBoot = import('./assets/arbitrage.js?v=20261216-depth8').catch((error) => {
           document.getElementById('arb-status').textContent = 'Unable to load the auction workspace. Refresh the page to retry.';
           console.error(error);
           arbitrageBoot = null;

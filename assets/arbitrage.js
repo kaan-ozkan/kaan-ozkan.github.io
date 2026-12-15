@@ -1,8 +1,9 @@
-import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261216-inline7';
-import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261216-inline7';
-import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261216-inline7';
-import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261216-inline7';
-import { priceHistory } from './history-model.js?v=20261216-inline7';
+import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261216-depth8';
+import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261216-depth8';
+import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261216-depth8';
+import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261216-depth8';
+import { priceHistory } from './history-model.js?v=20261216-depth8';
+import { neutralGap, matchesNeutralGap, nearPriceDepth, meetsNearMinimum, sortNeutralGaps, validPriceBook } from './market-depth.js?v=20261216-depth8';
 
 const $ = id => document.getElementById(id);
 const HOUR = 3600000;
@@ -13,6 +14,8 @@ let searchTimer, searchSelection = -1, searchMatches = [], searchQuery = '', cur
 let simulationWorker, simulationRequest = 0, currentRun = null, runRecords = [], ledgerLimit = 200;
 const baseCache = new Map(), sortedCache = new Map(), detailCache = new Map(), historyCache = new Map();
 const inlineHistories = new Map();
+const books = new Map(), nearDepthCache = new Map();
+let bookRevision = 0, bookRenderTimer, depthFilterTimer;
 let historyForSimulation, historyForSimulationVersion;
 let itemTabSignature = '';
 let resizeTimer, pricingMode = 'conservative', checkingPublication = false, publishedRevision = '', pageCheckedAt = 0;
@@ -30,7 +33,9 @@ function options() {
     search: $('arb-search').value, minProfitCopper: Math.round(field('arb-profit') * 10000), minRoi: field('arb-roi'),
     minBuyOrders: field('arb-buy-orders'), minSellOrders: field('arb-sell-orders'), minVolume: field('arb-volume'),
     hideQuiet: $('arb-quiet').checked, hideSuspicious: $('arb-hide-suspicious').checked,
-    maxSupplyDays: field('arb-max-supply'), minConfidence: $('arb-confidence').value };
+    maxSupplyDays: field('arb-max-supply'), minConfidence: $('arb-confidence').value,
+    depthPercent: Math.min(1000, field('arb-depth-percent')), depthMinimum: field('arb-depth-min'), depthScope: $('arb-depth-scope').value, keepUnchecked: $('arb-depth-unchecked').checked,
+    gapDirection: $('arb-gap-direction').value, gapFaction: $('arb-gap-faction').value, gapMinimum: field('arb-gap-min') };
 }
 
 function itemLink(row, { small = false } = {}) {
@@ -39,6 +44,70 @@ function itemLink(row, { small = false } = {}) {
   link.append(itemIcon(meta, small ? 22 : 28));
   const name = create('span', '', row.name || meta.name); name.append(create('small', '', `${meta.category} · #${row.id}`)); link.append(name);
   return link;
+}
+
+function bookKey(id, name, stamp = snapshot.markets[name].snapshot) { return `${snapshot.markets[name].key}/${stamp}/${id}`; }
+function depthFor(id, name) {
+  const percent = Math.min(1000, field('arb-depth-percent')), key = `${name}/${id}/${percent}`;
+  if (!nearDepthCache.has(key)) nearDepthCache.set(key, nearPriceDepth(index.items.get(id)?.markets[name], { percent, detail: books.get(bookKey(id, name))?.data, snapshotTime: snapshot.markets[name].snapshot }));
+  return nearDepthCache.get(key);
+}
+function rememberBook(id, name, stamp, data) {
+  if (!validPriceBook(data.book) || data.bookT !== stamp) return;
+  const key = bookKey(id, name, stamp), signature = JSON.stringify([data.book, data.bookMore]);
+  if (books.get(key)?.signature === signature) return;
+  if (books.size >= 180) books.delete(books.keys().next().value);
+  books.set(key, { data, signature });
+  if (snapshot.markets[name].snapshot !== stamp) return;
+  bookRevision++; nearDepthCache.clear();
+  clearTimeout(bookRenderTimer); bookRenderTimer = setTimeout(() => { lastRendered = ''; renderTables(); }, 30);
+}
+function nearCount(id, name) {
+  const depth = depthFor(id, name), percent = Math.min(1000, field('arb-depth-percent'));
+  const button = create('button', 'arb-near-count'); button.type = 'button'; button.dataset.depthItem = id; button.dataset.depthMarket = name;
+  button.dataset.exact = String(depth.exact); button.dataset.units = depth.units ?? '';
+  button.textContent = depth.units == null ? 'Check depth' : `${depth.exact ? '' : '≥'}${formatCount(depth.units)} within +${formatEstimate(percent)}%`;
+  if (depth.exact && depth.total > 0 && depth.units / depth.total < .1) { button.classList.add('arb-depth-thin'); button.append(create('span', '', ' · thin')); }
+  button.title = `${MARKET_LABELS[name]}: ${depth.exact ? 'Count' : 'Confirmed minimum'} up to ${moneyText(depth.cap)} per unit. ${formatCount(depth.total)} total units listed, not sales. Click to check the order book.${depth.exact ? '' : ' The full selected band is not verified yet.'}`;
+  button.setAttribute('aria-label', `Check price depth for ${item(id).name} in ${MARKET_LABELS[name]}`);
+  button.addEventListener('click', () => {
+    const key = `${view}/${id}`, opened = inlineHistories.get(key);
+    if (opened) opened.panel.scrollIntoView({ block: 'nearest' });
+    else (view === 'market' ? $('arb-market-rows') : $('arb-rows')).querySelector(`[data-inline-history="${id}"]`)?.click();
+  });
+  return button;
+}
+function gapBadges(markets) {
+  const host = create('div', 'arb-gap-badges'), threshold = field('arb-gap-min');
+  for (const [name, label] of [['alliance', 'A'], ['horde', 'H']]) {
+    const gap = neutralGap(markets, name), significant = gap != null && Math.abs(gap) + 1e-9 >= threshold;
+    const badge = create('span', gap == null || !significant ? 'arb-gap-similar' : gap < 0 ? 'arb-gap-cheaper' : gap > 0 ? 'arb-gap-higher' : 'arb-gap-similar', gap == null ? `${label} —` : `${label} ${gap < 0 ? '↓' : gap > 0 ? '↑' : '='}${formatEstimate(Math.abs(gap))}%`);
+    badge.title = gap == null ? `No comparable ${MARKET_LABELS[name]} price` : `Blackwater is ${formatEstimate(Math.abs(gap))}% ${gap < 0 ? 'cheaper' : gap > 0 ? 'more expensive' : 'different'} than ${MARKET_LABELS[name]}, before fees. These compare minimum asks; inspect available depth.`;
+    host.append(badge);
+  }
+  return host;
+}
+
+function renderInlineDepth(state) {
+  state.depth.replaceChildren();
+  for (const name of MARKET_NAMES) {
+    const stats = index.items.get(state.id)?.markets[name], band = depthFor(state.id, name), data = books.get(bookKey(state.id, name))?.data;
+    const card = create('div', `arb-inline-depth-card market-${name}`);
+    const title = create('strong', '', MARKET_LABELS[name]); card.append(title, moneyNode(stats?.ask));
+    const near = create('p', '', `${band.units == null ? 'Unknown' : `${band.exact ? '' : '≥'}${formatCount(band.units)}`} units up to `); near.append(moneyNode(band.cap));
+    card.append(near, create('small', '', `${formatCount(band.total)} total listed · ${band.source === 'book' ? band.exact ? 'Checked book' : 'Partial book' : band.exact ? '5% snapshot count' : 'Band not fully checked'}`));
+    if (data) {
+      const levels = create('details'), summary = create('summary', '', 'Price levels'), list = create('div', 'arb-book-levels');
+      levels.addEventListener('toggle', () => {
+        if (!levels.open || list.childElementCount) return;
+        for (const [price, units] of data.book) { const line = create('div'); line.append(moneyNode(price), create('span', '', `${formatCount(units)} units`)); list.append(line); }
+      });
+      levels.append(summary, list);
+      if (data.bookMore > 0) levels.append(create('small', '', `${formatCount(data.bookMore)} further levels omitted by the provider.`));
+      card.append(levels);
+    }
+    state.depth.append(card);
+  }
 }
 
 function itemNameWithChart(value) {
@@ -81,9 +150,9 @@ function createInlineHistory(id, key, button) {
   const retry = create('button', 'arb-text-button', 'Retry history'); retry.type = 'button'; retry.hidden = true;
   const close = create('button', 'arb-text-button', 'Close chart'); close.type = 'button';
   controls.append(retry, close); heading.append(title, controls);
-  const chart = create('div', 'arb-chart'), status = create('p', 'arb-muted'); status.setAttribute('role', 'status');
-  panel.append(heading, chart, status); container.append(panel);
-  const state = { id, key, button, row, panel, chart, status, retry, hours: 24, interval: 1, coverage: 0, request: 0, details: {}, own: null };
+  const depth = create('div', 'arb-inline-depth'), chart = create('div', 'arb-chart'), status = create('p', 'arb-muted'); status.setAttribute('role', 'status');
+  panel.append(heading, depth, chart, status); container.append(panel);
+  const state = { id, key, button, row, panel, depth, chart, status, retry, hours: 24, interval: 1, coverage: 0, request: 0, details: {}, own: null };
   range.addEventListener('change', () => { state.hours = Number(range.value); if (state.coverage >= state.hours && !state.loading) renderInlineHistory(state); else loadInlineHistory(state); });
   interval.addEventListener('change', () => { state.interval = Number(interval.value); renderInlineHistory(state); });
   retry.addEventListener('click', () => { historyCache.delete(`${snapshot.fingerprint}/${id}`); loadInlineHistory(state); });
@@ -94,10 +163,12 @@ function createInlineHistory(id, key, button) {
 function renderInlineHistory(state) {
   if (!state.row.isConnected) return;
   const wrap = state.row.closest('.arb-table-wrap'); state.panel.style.width = `${Math.max(250, wrap.clientWidth - 28)}px`;
+  renderInlineDepth(state);
   const history = priceHistory({ collected: state.own, details: state.details, snapshot, itemId: state.id, hours: state.hours, intervalHours: state.interval });
   drawHistory(state.chart, history.series, { intervalHours: state.interval, emptyText: state.loading ? 'Loading price history…' : 'No recorded prices in this range.' });
   const interval = state.interval === 1 ? 'Hourly prices' : `${state.interval}-hour closing prices`;
-  state.status.textContent = `${interval} · ${formatCount(history.count)} observations · your local time. Missing hours stay unknown.${history.dailyCount ? ' Older daily summaries are included where hourly data is unavailable.' : ''}${state.loading ? ' Loading market history…' : ''}${state.failures ? ` ${state.failures} history source(s) unavailable; showing available observations.` : ''}`;
+  const unmatched = MARKET_NAMES.some(name => state.details[name] && state.details[name].bookT !== snapshot.markets[name].snapshot);
+  state.status.textContent = `${interval} · ${formatCount(history.count)} observations · your local time. Missing hours stay unknown.${history.dailyCount ? ' Older daily summaries are included where hourly data is unavailable.' : ''}${state.loading ? ' Loading market history…' : ''}${state.failures ? ` ${state.failures} history source(s) unavailable; showing available observations.` : ''}${unmatched ? ' Books have a different snapshot; refresh market data before comparing depth.' : ''}`;
   state.retry.hidden = !state.failures; state.retry.disabled = state.loading;
 }
 
@@ -115,7 +186,7 @@ async function loadInlineHistory(state) {
   state.coverage = hours; state.loading = false; renderInlineHistory(state);
 }
 
-function clearCalculations() { baseCache.clear(); sortedCache.clear(); lastRendered = ''; renderVersion++; }
+function clearCalculations() { baseCache.clear(); sortedCache.clear(); nearDepthCache.clear(); lastRendered = ''; renderVersion++; }
 function baseOpportunities(settings) {
   const stale = MARKET_NAMES.some(name => Date.now() - snapshot.markets[name].snapshot > snapshot.staleAfterHours * HOUR);
   const key = `${settings.route}/${settings.fee}/${settings.costCopper}/${settings.pricingMode}/${settings.jokerSellFraction}/${stale}`;
@@ -124,7 +195,10 @@ function baseOpportunities(settings) {
 }
 function sorted(rows, key, order, identity) {
   const cacheKey = `${identity}/${key}/${order}`;
-  if (!sortedCache.has(cacheKey)) sortedCache.set(cacheKey, sortRows(rows, key, order));
+  if (!sortedCache.has(cacheKey)) {
+    const gap = /^neutral-(alliance|horde)-gap$/.exec(key);
+    sortedCache.set(cacheKey, gap ? sortNeutralGaps(rows, gap[1], order) : sortRows(rows, key, order));
+  }
   return sortedCache.get(cacheKey);
 }
 
@@ -132,6 +206,7 @@ function renderTables() {
   if (!snapshot || !['market', 'opportunities'].includes(view)) return;
   const settings = options();
   $('arb-joker-info').hidden = view !== 'opportunities' || pricingMode !== 'joker';
+  $('arb-market-comparison').hidden = view !== 'market';
   document.querySelector('[data-sort="sellPrice"]').textContent = pricingMode === 'joker' ? 'Target sell / unit' : 'Est. sell / unit';
   document.querySelector('[data-sort="profit"]').textContent = pricingMode === 'joker' ? 'Target net / unit' : 'Net / unit';
   if (view === 'opportunities') {
@@ -150,12 +225,14 @@ function renderTables() {
       if (settings.minVolume > 0 && !(salesPerDay(sell) >= settings.minVolume)) return false;
       if (settings.hideQuiet && !(salesPerDay(sell) > 0)) return false;
       if ($('arb-vendor-only').checked && !(buy?.ask > 0 && row.vendorCopper != null && buy.ask < row.vendorCopper)) return false;
+      if (!matchesNeutralGap(row.markets, { direction: settings.gapDirection, faction: settings.gapFaction, minimum: settings.gapMinimum })) return false;
       return !settings.hideSuspicious || !MARKET_NAMES.some(name => assessPrice(row.markets[name], row, { snapshotTime: snapshot.markets[name].snapshot }).suspicious);
     });
   }
+  filtered = filtered.filter(row => meetsNearMinimum(row, { minimum: settings.depthMinimum, scope: settings.depthScope, route: ROUTES[settings.route], keepUnchecked: settings.keepUnchecked }, depthFor));
   page = Math.max(0, Math.min(page, Math.ceil(filtered.length / pageSize()) - 1));
   const visible = filtered.slice(page * pageSize(), (page + 1) * pageSize());
-  const signature = `${view}/${renderVersion}/${sort}/${direction}/${marketSort}/${marketDirection}/${visible.map(row => row.id).join(',')}`;
+  const signature = `${view}/${renderVersion}/${sort}/${direction}/${marketSort}/${marketDirection}/${settings.depthPercent}/${settings.gapMinimum}/${bookRevision}/${visible.map(row => row.id).join(',')}`;
   if (signature !== lastRendered) {
     const keys = new Set(visible.map(row => `${view}/${row.id}`));
     for (const state of inlineHistories.values()) if (!keys.has(state.key)) closeInlineHistory(state);
@@ -174,7 +251,7 @@ function renderTables() {
         cell(row, moneyNode(value.profit), `arb-profit${value.profit < 0 ? ' negative' : ''}`);
         cell(row, `${formatEstimate(value.roi)}%`, 'arb-roi');
         for (const [name, stats] of [[value.source, value.buy], [value.destination, value.sell]]) {
-          const countCell = cell(row, formatCount(stats.listings), `market-${name}`); countCell.append(create('small', 'arb-subnumber', `${formatCount(stats.listed)} units`));
+          const countCell = cell(row, formatCount(stats.listings), `market-${name}`); countCell.append(create('small', 'arb-subnumber', `${formatCount(stats.listed)} total listed`), nearCount(value.id, name));
         }
         const volume = cell(row, formatEstimate(value.estimatedSalesPerDay)); volume.title = `${formatCount(value.sell.salesCoverageHours ?? value.sell.flowHours)} observed hours · estimates of units, not buyer count`;
         cell(row, value.supplyDays == null ? '—' : formatEstimate(value.supplyDays));
@@ -184,9 +261,10 @@ function renderTables() {
         for (const name of MARKET_NAMES) {
           const stats = value.markets[name];
           const priceCell = cell(row, moneyNode(stats?.ask), `market-start market-${name}`);
+          if (name === 'neutral') priceCell.append(gapBadges(value.markets));
           const assessment = assessPrice(stats, value, { snapshotTime: snapshot.markets[name].snapshot });
           if (assessment.suspicious) { priceCell.title = assessment.reasons.join('. '); priceCell.append(create('small', 'arb-subnumber arb-suspect', 'Price spike')); }
-          const orders = cell(row, formatCount(stats?.listings), `market-${name}`); orders.append(create('small', 'arb-subnumber', `${formatCount(stats?.listed)} units`));
+          const orders = cell(row, formatCount(stats?.listings), `market-${name}`); orders.append(create('small', 'arb-subnumber', `${formatCount(stats?.listed)} total listed`), nearCount(value.id, name));
           cell(row, formatEstimate(salesPerDay(stats)));
         }
         cell(row, moneyNode(value.vendorCopper));
@@ -309,6 +387,7 @@ function activateWorkspace() {
   view = route.view; selectedItem = route.id;
   for (const name of ['opportunities', 'market', 'item', 'simulation']) $(`arb-view-${name}`).hidden = view !== name;
   $('arb-joker-info').hidden = view !== 'opportunities' || pricingMode !== 'joker';
+  $('arb-market-comparison').hidden = view !== 'market';
   const listView = view === 'opportunities' || view === 'market';
   $('arb-filter-area').hidden = !listView; $('arb-pagination').hidden = !listView; $('arb-export').hidden = !listView;
   for (const id of ['arb-profit', 'arb-roi', 'arb-sort']) $(id).closest('label').hidden = view === 'market';
@@ -378,6 +457,7 @@ function updateSearch() {
 }
 
 async function getDetail(name, id, hours = 720) {
+  const stamp = snapshot.markets[name].snapshot;
   const prefix = `${snapshot.markets[name].key}/${snapshot.markets[name].snapshot}/${id}/`, key = `${prefix}${hours}`;
   for (const cachedHours of [24, 72, 168, 720]) if (cachedHours >= hours && detailCache.has(`${prefix}${cachedHours}`)) return detailCache.get(`${prefix}${cachedHours}`);
   if (detailCache.size > 120) detailCache.delete(detailCache.keys().next().value);
@@ -386,6 +466,7 @@ async function getDetail(name, id, hours = 720) {
       if (!response.ok) throw new Error(`${MARKET_LABELS[name]} detail unavailable (${response.status})`);
       const data = await response.json();
       if (data.item?.id !== id || data.house?.key !== snapshot.markets[name].key) throw new Error('Item history returned a different item or market.');
+      rememberBook(id, name, stamp, data);
       return data;
     }).catch(error => { detailCache.delete(key); throw error; }));
   }
@@ -507,8 +588,8 @@ function download(name, body, type = 'text/csv;charset=utf-8') { const url = URL
 function exportTable() {
   if (view === 'opportunities') download(`forever-${$('arb-route').value}.csv`, '\uFEFF' + rowsToCsv(filtered));
   else {
-    const header = ['Item', 'Item ID', ...MARKET_NAMES.flatMap(name => [`${name} unit gold`, `${name} orders`, `${name} units`, `${name} estimated units/day`]), 'Vendor sell gold'];
-    const rows = filtered.map(row => [row.name, row.id, ...MARKET_NAMES.flatMap(name => [row.markets[name]?.ask == null ? null : row.markets[name].ask / 10000, row.markets[name]?.listings, row.markets[name]?.listed, salesPerDay(row.markets[name])]), row.vendorCopper == null ? null : row.vendorCopper / 10000]);
+    const header = ['Item', 'Item ID', ...MARKET_NAMES.flatMap(name => [`${name} unit gold`, `${name} orders`, `${name} units`, `${name} estimated units/day`]), 'Vendor sell gold', 'Near-ask band percent', ...MARKET_NAMES.flatMap(name => [`${name} near units or minimum`, `${name} depth exact`, `${name} near cap gold`]), 'BW vs Alliance percent', 'BW vs Horde percent'];
+    const rows = filtered.map(row => [row.name, row.id, ...MARKET_NAMES.flatMap(name => [row.markets[name]?.ask == null ? null : row.markets[name].ask / 10000, row.markets[name]?.listings, row.markets[name]?.listed, salesPerDay(row.markets[name])]), row.vendorCopper == null ? null : row.vendorCopper / 10000, Math.min(1000, field('arb-depth-percent')), ...MARKET_NAMES.flatMap(name => { const depth = depthFor(row.id, name); return [depth.units, depth.exact ? 'Yes' : 'No', depth.cap == null ? null : depth.cap / 10000]; }), neutralGap(row.markets, 'alliance'), neutralGap(row.markets, 'horde')]);
     download('forever-eu-normal-markets.csv', '\uFEFF' + [header, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n'));
   }
 }
@@ -535,7 +616,7 @@ async function runSimulation(event) {
       input.history = historyForSimulation;
     }
     if (request !== simulationRequest) return;
-    const worker = new Worker('assets/simulation-worker.js?v=20261216-inline7', { type: 'module' }); simulationWorker = worker;
+    const worker = new Worker('assets/simulation-worker.js?v=20261216-depth8', { type: 'module' }); simulationWorker = worker;
     worker.onmessage = async ({ data }) => {
       if (request !== simulationRequest) return;
       worker.terminate(); simulationWorker = null; $('sim-run').disabled = false; $('sim-cancel').hidden = true;
@@ -611,10 +692,22 @@ document.addEventListener('keydown', event => { if (event.key === 'Escape') docu
 document.addEventListener('keydown', event => { if (active() && event.key === '/' && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) { event.preventDefault(); $('arb-search').focus(); } });
 $('arb-filters').addEventListener('submit', event => event.preventDefault());
 for (const id of ['arb-profit', 'arb-roi', 'arb-volume', 'arb-buy-orders', 'arb-sell-orders', 'arb-max-supply', 'arb-confidence', 'arb-hide-suspicious', 'arb-quiet', 'arb-vendor-only']) $(id).addEventListener('input', () => { page = 0; renderTables(); });
+for (const id of ['arb-depth-percent', 'arb-depth-min', 'arb-depth-scope', 'arb-depth-unchecked', 'arb-gap-direction', 'arb-gap-faction', 'arb-gap-min']) $(id).addEventListener('input', () => {
+  const apply = () => { page = 0; nearDepthCache.clear(); renderTables(); };
+  if (['arb-depth-percent', 'arb-depth-min', 'arb-gap-min'].includes(id)) { clearTimeout(depthFilterTimer); depthFilterTimer = setTimeout(apply, 120); }
+  else apply();
+});
+$('arb-gap-sort').addEventListener('change', () => {
+  const [faction, order] = $('arb-gap-sort').value.split('-');
+  if (faction === 'column') { marketSort = 'name'; marketDirection = 1; }
+  else { marketSort = `neutral-${faction}-gap`; marketDirection = order === 'discount' ? 1 : -1; }
+  page = 0; lastRendered = ''; renderTables();
+});
 for (const id of ['arb-fee', 'arb-cost', 'arb-joker-target']) $(id).addEventListener('input', () => { page = 0; clearCalculations(); renderTables(); });
 $('arb-route').addEventListener('change', () => { if (snapshot) $('arb-fee').value = snapshot.markets[ROUTES[$('arb-route').value][1]].fee * 100; page = 0; clearCalculations(); renderTables(); });
 $('arb-sort').addEventListener('change', () => { sort = $('arb-sort').value; direction = ['name', 'supplyDays'].includes(sort) ? 1 : -1; page = 0; lastRendered = ''; renderTables(); });
 for (const button of document.querySelectorAll('[data-sort],[data-market-sort]')) button.addEventListener('click', () => {
+  if (button.dataset.marketSort) $('arb-gap-sort').value = 'column';
   if (button.dataset.marketSort) { marketDirection = marketSort === button.dataset.marketSort ? -marketDirection : button.dataset.marketSort === 'name' ? 1 : -1; marketSort = button.dataset.marketSort; }
   else { direction = sort === button.dataset.sort ? -direction : button.dataset.sort === 'name' ? 1 : -1; sort = button.dataset.sort; if ([...$('arb-sort').options].some(option => option.value === sort)) $('arb-sort').value = sort; }
   page = 0; lastRendered = ''; renderTables();

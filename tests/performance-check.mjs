@@ -94,10 +94,11 @@ try {
     const cell=row?.querySelector('td');
     return {firstRowTop:row?.getBoundingClientRect().top,rowHeight:row?.getBoundingClientRect().height,fontSize:parseFloat(getComputedStyle(cell).fontSize),activeAnimations:document.getAnimations().filter(animation=>animation.playState==='running').length,backdrop:getComputedStyle(document.querySelector('main')).backdropFilter};
   });
+  report.arbitrage={layout};
   assert.equal(layout.activeAnimations,0,'Arbitrage should have no persistent decorative animations');
   assert.equal(layout.backdrop,'none','The large market panel should not continuously blur its backdrop');
   assert.ok(layout.fontSize>=13,'Table body text should remain readable');
-  assert.ok(layout.rowHeight<=56,'Market rows should be compact');
+  assert.ok(layout.rowHeight<=56,`Market rows should be compact (measured ${layout.rowHeight}px)`);
   assert.ok(layout.firstRowTop<460,'The market data should not be pushed below a large hero/stat block');
 
   const synchronousInput=await page.evaluate(()=>{
