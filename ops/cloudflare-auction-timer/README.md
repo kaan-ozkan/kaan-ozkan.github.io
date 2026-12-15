@@ -19,6 +19,16 @@ the verified 2026-12-15 example: Alliance processed at 20:04:43 UTC, collected a
 GitHub startup/build/deployment, and the browser's minute check; it is not a hard
 latency guarantee.
 
+Version-watcher verification on **2026-12-15 UTC**: the updated collector read the
+21:04 source snapshots at **21:06:06**, and the [Pages run](https://github.com/kaan-ozkan/kaan-ozkan.github.io/actions/runs/49647285308)
+completed at 21:06:48. After schedule propagation, a real `* * * * *` event at
+**21:17:23** exercised direct dispatch and its [collection/deployment](https://github.com/kaan-ozkan/kaan-ozkan.github.io/actions/runs/49649616923)
+succeeded, retaining the prior check time because the versions were equal. The
+verification variable was then removed. The next real minute event at
+**21:18:23**, on normal Worker version `ecad669e-897d-49ed-8f43-4d29c2bd36ec`,
+correctly skipped matching versions with outcome `ok`, no exceptions, and 1 ms CPU.
+The complete local calculation/collector/clock suite passed 99 tests.
+
 Cloudflare stores no market data, history, or icons. The only secret is a GitHub
 fine-grained token restricted to `kaan-ozkan/kaan-ozkan.github.io` with repository
 **Actions: read and write** permission. Store it as the encrypted Worker secret
