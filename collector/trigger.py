@@ -8,6 +8,7 @@ import urllib.request
 STATUS_URL = "https://kaan-ozkan.github.io/data/status.json"
 WORKFLOW = "auction-house.yml"
 INTERVAL_SECONDS = 3600
+DISPATCH_LEAD_SECONDS = 60  # Collector waits up to 90s for its actual poll window.
 
 
 def refresh_due(status, now):
@@ -21,7 +22,7 @@ def refresh_due(status, now):
         elapsed = (now - fetched).total_seconds()
         if elapsed < -300:
             return True, "Collector check is in the future"
-        return elapsed >= INTERVAL_SECONDS, f"Last provider check {max(0, elapsed) / 60:.1f} minutes ago"
+        return elapsed >= INTERVAL_SECONDS - DISPATCH_LEAD_SECONDS, f"Last provider check {max(0, elapsed) / 60:.1f} minutes ago"
     except (KeyError, TypeError, ValueError, AttributeError):
         return True, "Freshness status is absent or invalid"
 

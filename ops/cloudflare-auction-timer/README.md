@@ -1,10 +1,12 @@
 # Independent auction clock
 
 Cloudflare Cron calls this small Worker every ten minutes. It checks the public
-freshness file and, when the last actual provider fetch is at least an hour old,
+freshness file and, when the last actual provider fetch is at least 59 minutes old,
 dispatches GitHub's **Auction collection timer**. That timer checks active runs
 and dispatches **Refresh auction markets**. The collector independently enforces
-its hourly provider polling limit. Missing status initiates recovery; a failed
+its full 60-minute provider polling limit, waiting up to 90 seconds if dispatch
+arrives early. This one-minute lead prevents startup jitter from losing a tick.
+Missing status initiates recovery; a failed
 GitHub request fails the invocation and gets another opportunity next tick.
 
 Cloudflare stores no market data, history, or icons. The only secret is a GitHub
@@ -47,6 +49,12 @@ Cron invocation in Workers logs, then the resulting GitHub timer/collector runs;
 a healthy `/health` response alone does not prove scheduling. The new GitHub
 native timer can remain as a fallback; both clocks enforce freshness before
 dispatch, and the collector serializes requests and rechecks its own poll limit.
+
+During deployment verification, the operator may temporarily set `VERIFY_UNTIL`
+to an ISO timestamp a few minutes ahead. Until it expires, scheduled invocations
+exercise the real GitHub credential even when data is fresh. They still dispatch
+the timer with `force=false`; no provider polling guard is bypassed. Redeploy the
+normal configuration after verification to remove this temporary variable.
 
 ```powershell
 node --test tests/cloudflare-timer.test.mjs

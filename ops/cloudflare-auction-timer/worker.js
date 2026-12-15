@@ -6,7 +6,9 @@ export function refreshDue(status, now = Date.now()) {
     return { due: true, reason: 'Missing or invalid collector status' };
   }
   const ageMinutes = Math.max(0, (now - checked) / 60000);
-  return { due: ageMinutes >= 60, ageMinutes, reason: `Last provider check ${ageMinutes.toFixed(1)} minutes ago` };
+  // Startup jitter should not miss the hour: the collector waits for the full
+  // 60-minute window, with an existing 90-second early-arrival allowance.
+  return { due: ageMinutes >= 59, ageMinutes, reason: `Last provider check ${ageMinutes.toFixed(1)} minutes ago` };
 }
 
 export async function checkAndDispatch(env, fetcher = fetch, now = Date.now()) {
@@ -20,7 +22,10 @@ export async function checkAndDispatch(env, fetcher = fetch, now = Date.now()) {
     if (response.ok) status = await response.json();
   } catch { /* Let the Actions timer attempt recovery of a missing publication. */ }
   const decision = refreshDue(status, now);
-  if (!decision.due) return { action: 'skipped', ...decision };
+  // A short-lived deployment verification can exercise the real credential
+  // before collection is due. The Actions timer still enforces freshness.
+  const verification = typeof env.VERIFY_UNTIL === 'string' && Date.parse(env.VERIFY_UNTIL) > now;
+  if (!decision.due && !verification) return { action: 'skipped', ...decision };
   const response = await fetcher(`https://api.github.com/repos/${repository}/actions/workflows/auction-timer.yml/dispatches`, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
     headers: { Authorization: `Bearer ${env.GITHUB_TOKEN}`, 'User-Agent': 'ForeverAuctionClock/1.0',
@@ -28,7 +33,7 @@ export async function checkAndDispatch(env, fetcher = fetch, now = Date.now()) {
     body: JSON.stringify({ ref: 'main', inputs: { force: 'false' } }),
   });
   if (response.status !== 204) throw new Error(`GitHub timer dispatch failed (HTTP ${response.status})`);
-  return { action: 'dispatched', ...decision };
+  return { action: 'dispatched', ...decision, verification };
 }
 
 export default {

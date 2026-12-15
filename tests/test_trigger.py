@@ -12,7 +12,7 @@ def status(age):
 
 class TimerTests(unittest.TestCase):
     def test_hourly_boundary_and_delayed_ticks(self):
-        for age, expected in ((0, False), (3599, False), (3600, True), (4200, True), (8000, True)):
+        for age, expected in ((0, False), (3539, False), (3540, True), (3599, True), (3600, True), (4200, True), (8000, True)):
             with self.subTest(age=age):
                 self.assertEqual(refresh_due(status(age), NOW)[0], expected)
 
