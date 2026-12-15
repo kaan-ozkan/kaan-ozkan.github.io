@@ -1,13 +1,23 @@
 # Independent auction clock
 
-Cloudflare Cron calls this small Worker every ten minutes. It checks the public
-freshness file and, when the last actual provider fetch is at least 59 minutes old,
-dispatches GitHub's **Auction collection timer**. That timer checks active runs
-and dispatches **Refresh auction markets**. The collector independently enforces
-its full 60-minute provider polling limit, waiting up to 90 seconds if dispatch
-arrives early. This one-minute lead prevents startup jitter from losing a tick.
-Missing status initiates recovery; a failed
-GitHub request fails the invocation and gets another opportunity next tick.
+Cloudflare Cron calls this small Worker **every minute**. It compares the public
+freshness file with the provider's small `/api/markets` index (cached by the
+provider for 60 seconds). Any newer Alliance, Horde, or Blackwater snapshot starts
+**Refresh auction markets** directly, removing the extra GitHub timer hop. An
+active collection/deployment prevents duplicate starts.
+
+The collector independently rechecks the index and downloads only newer houses
+using `?v={snapshot}` URLs. Equal versions reuse retained state; a newer version
+does not wait for 60 minutes since our last download. Thus full market feeds are
+fetched on source updates, not on every clock tick. If the index is unavailable,
+the old hourly recovery guard is retained. Missing publication status also
+initiates recovery. GitHub dispatch failures are visible and retry next minute.
+
+This replaces the original fixed hourly phase, which added roughly 23 minutes in
+the verified 2026-12-15 example: Alliance processed at 20:04:43 UTC, collected at
+20:27:45. Expected remaining latency is index caching plus the next minute tick,
+GitHub startup/build/deployment, and the browser's minute check; it is not a hard
+latency guarantee.
 
 Cloudflare stores no market data, history, or icons. The only secret is a GitHub
 fine-grained token restricted to `kaan-ozkan/kaan-ozkan.github.io` with repository
@@ -47,13 +57,13 @@ node .local/cloudflare-tools/node_modules/wrangler/bin/wrangler.js deploy --conf
 Cloudflare cron changes can take up to 15 minutes to propagate. Verify an actual
 Cron invocation in Workers logs, then the resulting GitHub timer/collector runs;
 a healthy `/health` response alone does not prove scheduling. The new GitHub
-native timer can remain as a fallback; both clocks enforce freshness before
-dispatch, and the collector serializes requests and rechecks its own poll limit.
+native timer remains as a fallback; both clocks compare source versions before
+dispatch, and collection is serialized and independently deduplicated.
 
 During deployment verification, the operator may temporarily set `VERIFY_UNTIL`
 to an ISO timestamp a few minutes ahead. Until it expires, scheduled invocations
-exercise the real GitHub credential even when data is fresh. They still dispatch
-the timer with `force=false`; no provider polling guard is bypassed. Redeploy the
+exercise the real GitHub credential even when data is fresh. The collector still
+rechecks source versions and skips unchanged feeds. Redeploy the
 normal configuration after verification to remove this temporary variable.
 
 Production verification: on **2026-12-15 at 16:27:15 UTC**, Cloudflare emitted a

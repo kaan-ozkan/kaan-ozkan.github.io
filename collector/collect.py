@@ -20,9 +20,11 @@ import urllib.request
 
 if __package__ in (None, ""):
     from catalog import cache_catalog, icon_url
+    from freshness import provider_versions
     from history import enrich_statistics, publish_history, update_history, validate_history
 else:
     from .catalog import cache_catalog, icon_url
+    from .freshness import provider_versions
     from .history import enrich_statistics, publish_history, update_history, validate_history
 
 BASE = "https://auctionhouse.tk.gg"
@@ -215,23 +217,38 @@ def apply_deltas(markets, previous):
                     row[idx[delta]] = current - prior  # Observed inventory changes, NOT sales.
 
 
-def collect(config, previous=None, fetcher=fetch_json, now=None):
+def collect(config, previous=None, fetcher=fetch_json, now=None, source_versions=None):
     now = now or utc_now()
     now_ms = int(now.timestamp() * 1000)
     warnings, markets = [], {}
     catalog = {item_id: dict(item) for item_id, item in (previous or {}).get("items", {}).items()}
-    if previous and previous.get("schemaVersion") == 1 and previous.get("fields") == FIELDS and previous.get("items"):
+    usable_previous = previous and previous.get("schemaVersion") == 1 and previous.get("fields") == FIELDS and previous.get("items")
+    if usable_previous and source_versions is not None:
+        pending = {name for name, stamp in source_versions.items()
+                   if stamp > previous.get("markets", {}).get(name, {}).get("snapshot", 0)}
+        if not pending:
+            return previous, False
+        for name, market in previous["markets"].items():
+            if name not in pending:
+                markets[name] = {**market, "rows": [row[:] for row in market["rows"]]}
+    else:
+        pending = set(config["markets"])
+    if usable_previous and source_versions is None:
         last_fetch = datetime.fromisoformat(previous["fetchedAt"].replace("Z", "+00:00"))
         if 0 <= (now - last_fetch).total_seconds() < config.get("minimum_poll_minutes", 60) * 60:
             return previous, False
     def get_market(pair):
         name, spec = pair
         try:
-            return name, normalize_market(fetcher(f"/api/m/{spec['key']}"), spec, now_ms), None
+            version = f"?v={source_versions[name]}" if source_versions else ""
+            normalized = normalize_market(fetcher(f"/api/m/{spec['key']}{version}"), spec, now_ms)
+            if source_versions and normalized[0]["snapshot"] < source_versions[name]:
+                raise ValueError("Overview has not reached the announced provider version")
+            return name, normalized, None
         except Exception as error:
             return name, None, error
     with ThreadPoolExecutor(max_workers=3) as pool:
-        results = list(pool.map(get_market, config["markets"].items()))
+        results = list(pool.map(get_market, ((name, spec) for name, spec in config["markets"].items() if name in pending)))
     for name, normalized, error in results:
         old = previous.get("markets", {}).get(name) if previous else None
         if error:
@@ -372,7 +389,13 @@ def main():
     previous = None
     if args.previous.exists():
         previous = json.loads(gzip.decompress(args.previous.read_bytes()))
-    if os.environ.get("GITHUB_ACTIONS") == "true":
+    try:
+        versions = provider_versions(fetch_json("/api/markets"), int(utc_now().timestamp() * 1000))
+    except (OSError, ValueError):
+        versions = None
+    if versions is None:
+        print("Provider index unavailable; using hourly recovery polling.", flush=True)
+    if versions is None and os.environ.get("GITHUB_ACTIONS") == "true":
         wait = poll_window_wait(previous, config)
         if wait:
             print(f"Waiting {wait}s for the hourly source polling window.", flush=True)
@@ -391,7 +414,7 @@ def main():
         # Migrate a legacy snapshot into the compiled series before collecting
         # the next hour. This is real retained evidence, not invented backfill.
         history_state = update_history(previous, now_ms=int(utc_now().timestamp() * 1000))
-    snapshot, changed = collect(config, previous)
+    snapshot, changed = collect(config, previous, source_versions=versions)
     metrics = write_outputs(snapshot, changed, args.output, history_state=history_state,
                             assets=args.assets, max_icons=max(0, args.max_icons))
     print(json.dumps({"changed": changed, **metrics}))

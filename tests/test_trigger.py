@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import unittest
 from collector.trigger import refresh_due, trigger
+from collector.freshness import MARKET_KEYS, provider_versions
 
 NOW = datetime(2026, 12, 15, 15, 0, tzinfo=timezone.utc)
 
@@ -11,6 +12,28 @@ def status(age):
 
 
 class TimerTests(unittest.TestCase):
+    def test_new_provider_version_dispatches_without_waiting_for_elapsed_hour(self):
+        published = status(600)
+        published["markets"] = {name: int(NOW.timestamp() * 1000) - 3_600_000 for name in MARKET_KEYS}
+        versions = dict(published["markets"])
+        versions["neutral"] += 3_600_000
+        calls = []
+        result = trigger(published, [], NOW, lambda: calls.append(True), versions=versions)
+        self.assertTrue(result["dispatched"])
+        self.assertEqual(calls, [True])
+        # A stale/missing clock cannot force repeat downloads of equal versions.
+        self.assertFalse(refresh_due(published, NOW + timedelta(hours=2), published["markets"])[0])
+
+    def test_provider_index_rejects_partial_duplicate_future_or_wrong_house_metadata(self):
+        stamp = int(NOW.timestamp() * 1000)
+        valid = {"houses": [{"key": key, "snapshot": stamp} for key in MARKET_KEYS.values()]}
+        self.assertEqual(provider_versions(valid, stamp), {name: stamp for name in MARKET_KEYS})
+        for invalid in (None, {}, {"houses": valid["houses"][:-1]},
+                        {"houses": valid["houses"] + [valid["houses"][0]]},
+                        {"houses": [{"key": key, "snapshot": stamp + 600_000} for key in MARKET_KEYS.values()]},
+                        {"houses": [{"key": key.replace("eu", "us"), "snapshot": stamp} for key in MARKET_KEYS.values()]}):
+            self.assertIsNone(provider_versions(invalid, stamp))
+
     def test_hourly_boundary_and_delayed_ticks(self):
         for age, expected in ((0, False), (3539, False), (3540, True), (3599, True), (3600, True), (4200, True), (8000, True)):
             with self.subTest(age=age):

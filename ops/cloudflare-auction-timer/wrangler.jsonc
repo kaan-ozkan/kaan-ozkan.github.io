@@ -4,7 +4,7 @@
   "main": "worker.js",
   "compatibility_date": "2026-12-15",
   "workers_dev": false,
-  "triggers": { "crons": ["7,17,27,37,47,57 * * * *"] },
+  "triggers": { "crons": ["* * * * *"] },
   "vars": { "GITHUB_REPOSITORY": "kaan-ozkan/kaan-ozkan.github.io" },
   "observability": { "enabled": true }
 }

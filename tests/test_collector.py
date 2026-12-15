@@ -88,6 +88,37 @@ class CollectorTests(unittest.TestCase):
         _, changed = collect(settings, before, forbidden, NOW + timedelta(minutes=59))
         self.assertFalse(changed)
 
+    def test_new_source_version_bypasses_elapsed_hour_and_only_fetches_changed_house(self):
+        settings = config()
+        before, _ = collect(settings, fetcher=fetcher(settings), now=NOW)
+        versions = {name: STAMP for name in settings["markets"]}
+        versions["alliance"] += 3_600_000
+        calls = []
+        def updated(path):
+            calls.append(path)
+            return payload(settings["markets"]["alliance"], versions["alliance"], stock=15)
+        after, changed = collect(settings, before, updated, NOW + timedelta(minutes=50), versions)
+        self.assertTrue(changed)
+        self.assertEqual(calls, [f"/api/m/eu-2-111?v={versions['alliance']}"])
+        self.assertEqual(after["markets"]["horde"]["snapshot"], STAMP)
+        self.assertEqual(after["markets"]["alliance"]["snapshot"], versions["alliance"])
+        self.assertEqual(before["markets"]["alliance"]["rows"][0][-1], None)
+        # The next minute sees the same announced versions and makes no request.
+        unchanged, changed = collect(settings, after, updated, NOW + timedelta(minutes=51), versions)
+        self.assertIs(unchanged, after)
+        self.assertFalse(changed)
+        self.assertEqual(len(calls), 1)
+
+    def test_identical_provider_versions_do_not_redownload_even_after_an_hour(self):
+        settings = config()
+        before, _ = collect(settings, fetcher=fetcher(settings), now=NOW)
+        versions = {name: STAMP for name in settings["markets"]}
+        def forbidden(path):
+            self.fail(f"Unchanged feed was fetched again: {path}")
+        after, changed = collect(settings, before, forbidden, NOW + timedelta(hours=2), versions)
+        self.assertIs(after, before)
+        self.assertFalse(changed)
+
     def test_unchanged_source_not_new_snapshot(self):
         settings = config()
         before, _ = collect(settings, fetcher=fetcher(settings), now=NOW)
