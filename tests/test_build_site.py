@@ -12,6 +12,7 @@ class BuildTests(unittest.TestCase):
             "index.html": "<html>Dashboard</html>", "indexbg.html": "<html>Timer</html>",
             "assets/app.js": "console.log('public')", ".local/output/latest.json": "{}",
             ".local/output/latest.json.gz": "gzip fixture", ".local/output/history/2589.json": "{}",
+            ".local/output/status.json": "{}",
             ".local/assets/catalog.json": "{}", ".local/assets/icons/aaaaaaaaaaaaaaaaaaaaaaaa.jpg": "image fixture",
             "README.md": "private setup notes", "collector/config.json": "private code",
         }.items():
@@ -29,6 +30,7 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(second["copied"], 0)
             self.assertTrue((root / "_site/data/history/2589.json").exists())
             self.assertTrue((root / "_site/data/latest.json.gz").exists())
+            self.assertTrue((root / "_site/data/status.json").exists())
             self.assertFalse((root / "_site/README.md").exists())
             self.assertFalse((root / "_site/collector").exists())
             self.assertFalse((root / "_site/.build-manifest.json").exists())

@@ -1,0 +1,40 @@
+name: Auction collection timer
+
+on:
+  schedule:
+    - cron: '7,17,27,37,47,57 * * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Request recovery even if the last check is less than an hour old
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/auction-timer.yml'
+      - 'collector/trigger.py'
+      - 'tests/test_trigger.py'
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: auction-timer
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check timer decisions
+        run: python3 -m unittest discover -s tests -p 'test_trigger.py' -v
+      - name: Start collection when due
+        run: python3 collector/trigger.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_REFRESH: ${{ inputs.force || false }}

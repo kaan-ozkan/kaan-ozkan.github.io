@@ -313,6 +313,10 @@ def write_outputs(snapshot, changed, output, now=None, history_state=None, asset
     latest = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
     (output / "latest.json").write_bytes(latest)
     (output / "latest.json.gz").write_bytes(gzip.compress(latest, compresslevel=9, mtime=0))
+    status = {"schemaVersion": 1, "checkedAt": snapshot["fetchedAt"], "publishedAt": iso(moment),
+              "markets": {name: market["snapshot"] for name, market in snapshot["markets"].items()},
+              "warnings": snapshot["warnings"]}
+    (output / "status.json").write_text(json.dumps(status, separators=(",", ":")), encoding="utf-8")
     (output / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
     summary = f"""## EU Normal auction collection
 

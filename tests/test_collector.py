@@ -145,6 +145,9 @@ class CollectorTests(unittest.TestCase):
             self.assertIn("2589", state["items"])
             self.assertEqual(metrics["thirtyDayBytes"], metrics["gzipBytes"] * 720)
             self.assertEqual(json.loads((output / "latest.json").read_text())["storage"], metrics)
+            status = json.loads((output / "status.json").read_text())
+            self.assertEqual(status["checkedAt"], state["fetchedAt"])
+            self.assertEqual(status["markets"], {name: market["snapshot"] for name, market in state["markets"].items()})
 
 
 if __name__ == "__main__":
