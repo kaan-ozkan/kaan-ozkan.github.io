@@ -15,7 +15,7 @@ on:
 
 permissions:
   contents: read
-  actions: read
+  actions: write
   pages: write
   id-token: write
 
@@ -39,21 +39,35 @@ jobs:
       - name: Check calculations and normalization
         run: |
           python -m unittest discover -s tests -p 'test_*.py' -v
-          node --test tests/arbitrage.test.mjs
+          node --test tests/*.test.mjs
       - name: Restore most recent state
         run: python collector/restore.py
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Collect current markets
         id: collect
-        run: python collector/collect.py
+        run: python collector/collect.py --max-icons 10000
       - name: Retain latest state for retries and inventory comparisons
         uses: actions/upload-artifact@v7
         with:
-          name: ah-state-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .local/output/state.json.gz
-          retention-days: 2
+          name: ah-state-slot-${{ steps.collect.outputs.state_slot }}
+          path: |
+            .local/output/state.json.gz
+            .local/output/history-state.json.gz
+          retention-days: ${{ steps.collect.outputs.retention_days }}
+          overwrite: true
           compression-level: 0
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Retain item metadata and newly cached icons
+        if: steps.collect.outputs.assets_changed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ah-assets-current
+          path: .local/assets/
+          retention-days: 30
+          overwrite: true
+          compression-level: 6
           include-hidden-files: true
           if-no-files-found: error
       - name: Retain one compact snapshot per source update
@@ -84,6 +98,11 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v7
       - name: Deploy website
         id: deployment
         uses: actions/deploy-pages@v4
+      - name: Remove obsolete deployment and checkpoint copies
+        run: python3 collector/cleanup.py
+        env:
+          GH_TOKEN: ${{ github.token }}

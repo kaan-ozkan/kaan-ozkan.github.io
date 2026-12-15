@@ -1,208 +1,540 @@
-import { ROUTES, opportunities, filterRows, acquisitionCost, rowsToCsv } from './arbitrage-model.js';
+import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261215-workspace';
+import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261215-workspace';
+import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261215-workspace';
+import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261215-workspace';
 
 const $ = id => document.getElementById(id);
-const count = value => value == null ? '—' : new Intl.NumberFormat().format(value);
-const money = copper => copper == null ? '—' : `${(copper / 10000).toLocaleString(undefined, { maximumFractionDigits: 4 })}g`;
-const date = stamp => new Date(stamp).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
-let snapshot, filtered = [], page = 0, sort = 'profit', direction = -1, loading = false, loadedAt = 0;
-let selectedBook = [];
-const PAGE_SIZE = 50;
-const detailsCache = new Map();
-let detailRequest = 0;
+const HOUR = 3600000;
+let snapshot, index, catalog = {}, searchIndex = [], view = 'opportunities', selectedItem = null;
+let itemTabs = loadItemTabs(), page = 0, sort = 'score', direction = -1, marketSort = 'name', marketDirection = 1;
+let filtered = [], loading = false, loadedAt = 0, lastEtag = '', lastPayloadVersion = '', lastRendered = '', renderVersion = 0;
+let searchTimer, searchSelection = -1, searchMatches = [], searchQuery = '', currentHistory, currentDetails = {}, itemRequest = 0;
+let simulationWorker, simulationRequest = 0, currentRun = null, runRecords = [], ledgerLimit = 200;
+const baseCache = new Map(), sortedCache = new Map(), detailCache = new Map(), historyCache = new Map();
+let historyForSimulation, historyForSimulationVersion;
+let itemTabSignature = '';
+let resizeTimer;
 
-function textCell(row, value, className) {
-  const cell = document.createElement('td');
-  cell.textContent = value;
-  if (className) cell.className = className;
-  row.append(cell);
-  return cell;
-}
+function create(tag, className, text) { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; }
+function cell(row, value, className = '') { const node = create('td', className); if (value instanceof Node) node.append(value); else node.textContent = value ?? '—'; row.append(node); return node; }
+const active = () => $('panel-arbitrage').classList.contains('active') && !document.hidden;
+const field = id => Math.max(0, Number($(id).value) || 0);
+const pageSize = () => Number($('arb-page-size').value) || 50;
+function item(id) { const row = index?.items.get(Number(id)); return { id: Number(id), name: `Item #${id}`, category: 'Other', ...row, ...(catalog[id] || {}), markets: row?.markets || {} }; }
+function localDataUrl(value, fallback) { return typeof value === 'string' && /^data\/[a-zA-Z0-9_./-]+$/.test(value) && !value.includes('..') ? value : fallback; }
 
 function options() {
-  const value = id => Math.max(0, Number($(id).value) || 0);
-  return {
-    route: $('arb-route').value, fee: Math.min(.99, value('arb-fee') / 100),
-    costCopper: Math.round(value('arb-cost') * 10000), search: $('arb-search').value,
-    minProfitCopper: Math.round(value('arb-profit') * 10000), minRoi: value('arb-roi'),
-    minVolume: value('arb-volume'), hideQuiet: $('arb-quiet').checked,
-  };
+  return { route: $('arb-route').value, fee: Math.min(.99, field('arb-fee') / 100), costCopper: Math.round(field('arb-cost') * 10000),
+    search: $('arb-search').value, minProfitCopper: Math.round(field('arb-profit') * 10000), minRoi: field('arb-roi'),
+    minBuyOrders: field('arb-buy-orders'), minSellOrders: field('arb-sell-orders'), minVolume: field('arb-volume'),
+    hideQuiet: $('arb-quiet').checked, hideSuspicious: $('arb-hide-suspicious').checked,
+    maxSupplyDays: field('arb-max-supply'), minConfidence: $('arb-confidence').value };
 }
 
-function render() {
-  if (!snapshot) return;
+function itemLink(row, { small = false } = {}) {
+  const meta = item(row.id), link = create('a', 'arb-item-link'); link.href = `#arbitrage/item/${row.id}`; link.dataset.itemId = row.id;
+  if (meta.quality) link.classList.add(`arb-quality-${meta.quality.toLowerCase()}`);
+  link.append(itemIcon(meta, small ? 22 : 28));
+  const name = create('span', '', row.name || meta.name); name.append(create('small', '', `${meta.category} · #${row.id}`)); link.append(name);
+  return link;
+}
+
+function clearCalculations() { baseCache.clear(); sortedCache.clear(); lastRendered = ''; renderVersion++; }
+function baseOpportunities(settings) {
+  const stale = MARKET_NAMES.some(name => Date.now() - snapshot.markets[name].snapshot > snapshot.staleAfterHours * HOUR);
+  const key = `${settings.route}/${settings.fee}/${settings.costCopper}/${stale}`;
+  if (!baseCache.has(key)) baseCache.set(key, opportunities(snapshot, settings));
+  return { rows: baseCache.get(key), key };
+}
+function sorted(rows, key, order, identity) {
+  const cacheKey = `${identity}/${key}/${order}`;
+  if (!sortedCache.has(cacheKey)) sortedCache.set(cacheKey, sortRows(rows, key, order));
+  return sortedCache.get(cacheKey);
+}
+
+function renderTables() {
+  if (!snapshot || !['market', 'opportunities'].includes(view)) return;
   const settings = options();
-  filtered = filterRows(opportunities(snapshot, settings), settings);
-  const value = row => sort === 'volume' ? row.sell.vol24 : row[sort];
-  filtered.sort((a, b) => {
-    const av = value(a), bv = value(b);
-    if (av == null) return bv == null ? a.id - b.id : 1;
-    if (bv == null) return -1;
-    const difference = typeof av === 'string' ? av.localeCompare(bv) : av - bv;
-    return difference * direction || a.id - b.id;
-  });
-  page = Math.min(page, Math.max(0, Math.ceil(filtered.length / PAGE_SIZE) - 1));
-  const tbody = $('arb-rows');
-  tbody.replaceChildren();
-  for (const item of filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)) {
-    const row = document.createElement('tr');
-    const nameCell = textCell(row, '');
-    const button = document.createElement('button');
-    button.type = 'button'; button.className = 'arb-item-button'; button.textContent = item.name;
-    button.addEventListener('click', () => showDetail(item));
-    const meta = document.createElement('div'); meta.className = 'arb-item-meta';
-    meta.textContent = `${item.category} · #${item.id}`;
-    nameCell.append(button, meta);
-    textCell(row, money(item.buyPrice));
-    const sale = textCell(row, money(item.sellPrice));
-    sale.title = `Current destination ask: ${money(item.sell.ask)}. Estimate may be capped to a recent inferred trade.`;
-    textCell(row, money(item.profit), 'arb-profit');
-    textCell(row, `${item.roi.toFixed(1)}%`, 'arb-roi');
-    textCell(row, `${count(item.buy.listed)} / ${count(item.sell.listed)}`);
-    const volume = textCell(row, count(item.sell.vol24));
-    volume.title = `${count(item.sell.flowHours)} hours of coverage; ${count(item.sell.sure24)} higher-confidence inferred units. These are units, not transaction counts.`;
-    textCell(row, item.supplyDays == null ? '—' : item.supplyDays.toFixed(1));
-    const confidenceCell = textCell(row, '');
-    const confidence = document.createElement('span'); confidence.className = `arb-confidence ${item.confidence.toLowerCase()}`;
-    confidence.textContent = item.confidence; confidenceCell.append(confidence);
-    tbody.append(row);
+  if (view === 'opportunities') {
+    const base = baseOpportunities(settings);
+    filtered = filterRows(sorted(base.rows, sort, direction, base.key), settings);
+    if ($('arb-vendor-only').checked) filtered = filtered.filter(row => row.vendorCopper != null && row.buyPrice < row.vendorCopper);
+  } else {
+    const [buyName, sellName] = ROUTES[settings.route];
+    const query = settings.search.trim().toLowerCase();
+    filtered = sorted(marketItems(snapshot), marketSort, marketDirection, 'market').filter(row => {
+      const buy = row.markets[buyName], sell = row.markets[sellName];
+      if (query && !row.name.toLowerCase().includes(query) && String(row.id) !== query) return false;
+      if (settings.minBuyOrders > 0 && !(buy?.listings >= settings.minBuyOrders)) return false;
+      if (settings.minSellOrders > 0 && !(sell?.listings >= settings.minSellOrders)) return false;
+      if (settings.minVolume > 0 && !(salesPerDay(sell) >= settings.minVolume)) return false;
+      if (settings.hideQuiet && !(salesPerDay(sell) > 0)) return false;
+      if ($('arb-vendor-only').checked && !(buy?.ask > 0 && row.vendorCopper != null && buy.ask < row.vendorCopper)) return false;
+      return !settings.hideSuspicious || !MARKET_NAMES.some(name => assessPrice(row.markets[name], row, { snapshotTime: snapshot.markets[name].snapshot }).suspicious);
+    });
   }
-  if (!filtered.length) {
-    const row = document.createElement('tr'), cell = textCell(row, 'No opportunities match these filters. Try a lower margin or include quiet markets.', 'arb-empty');
-    cell.colSpan = 9; tbody.append(row);
+  page = Math.max(0, Math.min(page, Math.ceil(filtered.length / pageSize()) - 1));
+  const visible = filtered.slice(page * pageSize(), (page + 1) * pageSize());
+  const signature = `${view}/${renderVersion}/${sort}/${direction}/${marketSort}/${marketDirection}/${visible.map(row => row.id).join(',')}`;
+  if (signature !== lastRendered) {
+    const fragment = document.createDocumentFragment();
+    for (const value of visible) {
+      const row = create('tr'); row.dataset.item = value.id;
+      cell(row, itemLink(value), 'arb-name-col');
+      if (view === 'opportunities') {
+        const buy = cell(row, moneyNode(value.buyPrice), `market-${value.source}`); buy.title = `${MARKET_LABELS[value.source]} · ${formatCount(value.buy.listed)} units listed`;
+        const sale = cell(row, moneyNode(value.sellPrice), `market-${value.destination}`); sale.title = `Conservative sell reference; current ask ${moneyText(value.sell.ask)}`;
+        cell(row, moneyNode(value.profit), `arb-profit${value.profit < 0 ? ' negative' : ''}`);
+        cell(row, `${formatEstimate(value.roi)}%`, 'arb-roi');
+        for (const [name, stats] of [[value.source, value.buy], [value.destination, value.sell]]) {
+          const countCell = cell(row, formatCount(stats.listings), `market-${name}`); countCell.append(create('small', 'arb-subnumber', `${formatCount(stats.listed)} units`));
+        }
+        const volume = cell(row, formatEstimate(value.estimatedSalesPerDay)); volume.title = `${formatCount(value.sell.salesCoverageHours ?? value.sell.flowHours)} observed hours · estimates of units, not buyer count`;
+        cell(row, value.supplyDays == null ? '—' : formatEstimate(value.supplyDays));
+        const score = cell(row, '', 'arb-score'), dot = create('span', `arb-risk-dot ${value.confidence.toLowerCase()}`); score.append(dot, document.createTextNode(formatEstimate(value.score))); score.title = `${value.confidence} confidence. ${value.riskReasons.join('. ')}`;
+        if (value.suspicious) row.classList.add('arb-suspect');
+      } else {
+        for (const name of MARKET_NAMES) {
+          const stats = value.markets[name];
+          const priceCell = cell(row, moneyNode(stats?.ask), `market-start market-${name}`);
+          const assessment = assessPrice(stats, value, { snapshotTime: snapshot.markets[name].snapshot });
+          if (assessment.suspicious) { priceCell.title = assessment.reasons.join('. '); priceCell.append(create('small', 'arb-subnumber arb-suspect', 'Price spike')); }
+          const orders = cell(row, formatCount(stats?.listings), `market-${name}`); orders.append(create('small', 'arb-subnumber', `${formatCount(stats?.listed)} units`));
+          cell(row, formatEstimate(salesPerDay(stats)));
+        }
+        cell(row, moneyNode(value.vendorCopper));
+      }
+      fragment.append(row);
+    }
+    const tbody = view === 'market' ? $('arb-market-rows') : $('arb-rows');
+    if (!visible.length) { const row = create('tr'); const empty = cell(row, 'No items match these filters. Try Wide scan or lower the minimum order counts.', 'arb-empty'); empty.colSpan = view === 'market' ? 11 : 10; fragment.append(row); }
+    tbody.replaceChildren(fragment); lastRendered = signature;
   }
-  $('arb-match-count').textContent = count(filtered.length);
-  $('arb-page-label').textContent = filtered.length ? `${page * PAGE_SIZE + 1}–${Math.min((page + 1) * PAGE_SIZE, filtered.length)} of ${count(filtered.length)}` : '0 matches';
-  $('arb-prev').disabled = page === 0;
-  $('arb-next').disabled = (page + 1) * PAGE_SIZE >= filtered.length;
+  $('arb-match-count').textContent = formatCount(filtered.length);
+  $('arb-page-label').textContent = filtered.length ? `${page * pageSize() + 1}–${Math.min((page + 1) * pageSize(), filtered.length)} of ${formatCount(filtered.length)}` : '0 matches';
+  $('arb-prev').disabled = page === 0; $('arb-next').disabled = (page + 1) * pageSize() >= filtered.length;
   $('arb-export').disabled = !filtered.length;
+  updateSortIndicators();
+}
+
+function updateSortIndicators() {
+  for (const header of document.querySelectorAll('.arb-table th[aria-sort]')) header.removeAttribute('aria-sort');
+  for (const button of document.querySelectorAll('[data-sort],[data-market-sort]')) {
+    const isMarket = Boolean(button.dataset.marketSort), key = isMarket ? marketSort : sort;
+    const selected = (button.dataset.marketSort || button.dataset.sort) === key;
+    button.dataset.active = String(selected);
+    if (selected) button.closest('th').setAttribute('aria-sort', (isMarket ? marketDirection : direction) === 1 ? 'ascending' : 'descending');
+  }
 }
 
 function renderOverview() {
-  $('arb-item-count').textContent = count(Object.keys(snapshot.items).length);
-  $('arb-auction-count').textContent = count(Object.values(snapshot.markets).reduce((n, market) => n + (market.auctionCount ?? 0), 0));
+  if (!snapshot) return;
+  $('arb-item-count').textContent = formatCount(index.rows.length);
+  $('arb-auction-count').textContent = formatCount(MARKET_NAMES.reduce((n, name) => n + (snapshot.markets[name].auctionCount || 0), 0));
+  const oldest = Math.min(...MARKET_NAMES.map(name => snapshot.markets[name].snapshot));
+  const age = Math.max(0, Date.now() - oldest), stale = age > snapshot.staleAfterHours * HOUR;
+  $('arb-freshness').textContent = `${stale ? 'Stale' : 'Snapshot'} · ${age >= HOUR ? `${formatEstimate(age / HOUR)}h` : `${Math.round(age / 60000)}m`} old`;
+  $('arb-freshness').className = `arb-pill ${stale ? 'stale' : 'fresh'}`;
+  $('arb-collected-summary').textContent = snapshot.history?.pointCount ? `${formatCount(snapshot.history.pointCount)} collected observations` : 'Hourly market snapshots';
+  $('arb-timestamps').textContent = MARKET_NAMES.map(name => `${MARKET_LABELS[name]}: ${formatTime(snapshot.markets[name].snapshot)}`).join(' · ') + ' · your local time';
   const size = snapshot.storage?.gzipBytes;
-  $('arb-storage').textContent = size ? `${(size / 1000).toFixed(0)} KB / hour` : `${snapshot.retentionDays} days`;
-  $('arb-storage-caption').textContent = size ? `~${(size * 24 * snapshot.retentionDays / 1000000).toFixed(0)} MB / ${snapshot.retentionDays} days` : 'configured retention';
-  const oldest = Math.min(...Object.values(snapshot.markets).map(market => market.snapshot));
-  const ageHours = Math.max(0, (Date.now() - oldest) / 3600000);
-  const freshness = $('arb-freshness');
-  freshness.textContent = ageHours > snapshot.staleAfterHours ? `Stale · ${ageHours.toFixed(1)}h old` : `Snapshot · ${Math.round(ageHours * 60)}m old`;
-  freshness.className = `arb-pill ${ageHours > snapshot.staleAfterHours ? 'stale' : 'fresh'}`;
-  const status = $('arb-status');
-  status.textContent = snapshot.warnings.length ? snapshot.warnings.join(' ') : 'Hourly snapshots · prices in gold · click an item for history and purchase depth.';
-  status.classList.toggle('error', snapshot.warnings.length > 0);
-  $('arb-timestamps').textContent = Object.values(snapshot.markets).map(m => `${m.label}: ${date(m.snapshot)}`).join('  ·  ') + ' (your local time)';
+  $('arb-storage').textContent = size ? `Hourly summaries ~${Math.round(size / 1000)} KB · ${snapshot.retentionDays}-day retention` : '';
 }
 
-async function load() {
-  if (loading || (snapshot && Date.now() - loadedAt < 5 * 60000)) return;
-  loading = true;
-  $('arb-status').textContent = 'Loading the latest collected markets…';
+async function requestSnapshot(force) {
+  const gzip = 'DecompressionStream' in globalThis;
+  const paths = gzip ? ['data/latest.json.gz', 'data/latest.json'] : ['data/latest.json'];
+  let lastError;
+  for (const path of paths) {
+    try {
+      const response = await fetch(`${path}?v=${Math.floor(Date.now() / 300000)}`, { cache: 'no-cache', signal: AbortSignal.timeout(45000) });
+      if (!response.ok) throw new Error(response.status === 404 ? 'The collector has not published its first snapshot yet. Run “Refresh auction markets” in GitHub Actions.' : `Snapshot request failed (${response.status}).`);
+      const etag = `${path}/${response.headers.get('ETag') || ''}`;
+      if (!force && snapshot && response.headers.get('ETag') && etag === lastEtag) { await response.body?.cancel(); return null; }
+      const manualGzip = path.endsWith('.gz') && !response.headers.get('Content-Encoding')?.includes('gzip');
+      const data = manualGzip ? await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json() : await response.json();
+      if (data.schemaVersion !== 1 || data.region !== 'EU' || data.ruleset !== 'Normal' || !Array.isArray(data.fields) || !data.items || !MARKET_NAMES.every(name => Array.isArray(data.markets?.[name]?.rows))) throw new Error('Unsupported or incomplete market snapshot.');
+      lastEtag = etag; return data;
+    } catch (error) { lastError = error; }
+  }
+  throw lastError;
+}
+
+async function load(force = false) {
+  if (loading || (!force && snapshot && Date.now() - loadedAt < 300000)) return;
+  loading = true; $('arb-refresh').disabled = true;
+  if (!snapshot) $('arb-status').textContent = 'Loading collected market data…';
   try {
-    const response = await fetch(`data/latest.json?v=${Math.floor(Date.now() / 300000)}`, { cache: 'no-cache' });
-    if (!response.ok) throw new Error(response.status === 404 ? 'The collector has not published its first snapshot yet. Run “Refresh auction markets” in GitHub Actions.' : `Snapshot request failed (${response.status}).`);
-    const data = await response.json();
-    if (data.schemaVersion !== 1 || data.region !== 'EU' || data.ruleset !== 'Normal' ||
-      !Array.isArray(data.fields) || !data.items || !['alliance','horde','neutral'].every(name => Array.isArray(data.markets?.[name]?.rows))) throw new Error('Unsupported or incomplete market snapshot.');
-    snapshot = data; loadedAt = Date.now();
-    renderOverview(); render();
+    const data = await requestSnapshot(force); loadedAt = Date.now();
+    const version = data && `${data.fingerprint}/${data.fetchedAt}/${data.catalog?.cachedItems || 0}/${lastEtag}`;
+    if (data && version !== lastPayloadVersion) {
+      snapshot = data; lastPayloadVersion = version; index = getMarketIndex(data); catalog = { ...catalog, ...data.items };
+      searchIndex = Object.entries(catalog).map(([id, meta]) => ({ id: Number(id), name: meta.name || `Item #${id}`, lower: (meta.name || '').toLowerCase() }));
+      clearCalculations(); renderItemTabs(); renderTables();
+      if (view === 'item') showItem(selectedItem);
+      $('sim-run').disabled = false;
+    }
+    renderOverview();
+    $('arb-status').textContent = snapshot.warnings?.join(' ') || '';
+    $('arb-status').className = `arb-message${snapshot.warnings?.length ? ' notice' : ''}`;
   } catch (error) {
-    $('arb-status').textContent = `${error.message}${snapshot ? ' Retaining the last loaded snapshot.' : ''}`;
-    $('arb-status').classList.add('error');
+    $('arb-status').textContent = `${error.message}${snapshot ? ' Keeping the previous collected data.' : ''}`;
+    $('arb-status').className = 'arb-message error';
     if (!snapshot) $('arb-freshness').textContent = 'Data unavailable';
-  } finally { loading = false; }
+  } finally { loading = false; $('arb-refresh').disabled = false; }
 }
 
-async function getDetail(market, id) {
-  const key = `${market.key}/${id}/${Math.floor(Date.now() / 3600000)}`;
-  if (!detailsCache.has(key)) {
-    const pending = fetch(`https://auctionhouse.tk.gg/api/m/${market.key}/item/${id}?hours=168`).then(async response => {
-      if (!response.ok) throw new Error(`Item history unavailable (${response.status}).`);
-      const data = await response.json();
-      if (data.house?.key !== market.key || data.item?.id !== id) throw new Error('Item history returned a different market.');
-      return data;
-    }).catch(error => { detailsCache.delete(key); throw error; });
-    detailsCache.set(key, pending);
-  }
-  return detailsCache.get(key);
+function parseRoute() {
+  const match = /^#arbitrage(?:\/(opportunities|market|simulation|item)(?:\/(\d+))?)?$/.exec(location.hash);
+  if (!match) return { view: 'opportunities', id: null };
+  const id = Number(match[2]);
+  return match[1] === 'item' && Number.isSafeInteger(id) && id > 0 ? { view: 'item', id } : { view: match[1] === 'item' ? 'opportunities' : match[1] || 'opportunities', id: null };
 }
 
-function chart(series) {
-  const host = $('arb-chart'); host.replaceChildren();
-  const valid = series.flatMap(({ data }) => data.series.t.map((t, i) => [t, data.series.ask[i]]).filter(([, price]) => Number.isFinite(price)));
-  if (valid.length < 2) { const message = document.createElement('p'); message.textContent = 'Not enough price history for a chart.'; host.append(message); return; }
-  const xs = valid.map(p => p[0]), ys = valid.map(p => p[1]);
-  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', '0 0 760 240'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Seven day unit buyout prices for the two markets');
-  const addText = (x, y, text, color = '#b4c6b8') => { const node = document.createElementNS(ns, 'text'); node.setAttribute('x', x); node.setAttribute('y', y); node.setAttribute('fill', color); node.setAttribute('font-size', '11'); node.setAttribute('font-family', 'Arial'); node.textContent = text; svg.append(node); };
-  for (let i = 0; i < 4; i++) {
-    const y = 22 + i * 55;
-    const line = document.createElementNS(ns, 'line'); for (const [key, value] of Object.entries({x1:75,x2:745,y1:y,y2:y,stroke:'#294132'})) line.setAttribute(key,value); svg.append(line);
-    addText(0, y + 4, money(maxY - (maxY - minY) * i / 3));
+function activateWorkspace() {
+  if (!location.hash.startsWith('#arbitrage')) { $('arb-search-results').hidden = true; return; }
+  const route = parseRoute(), changed = view !== route.view || selectedItem !== route.id;
+  view = route.view; selectedItem = route.id;
+  for (const name of ['opportunities', 'market', 'item', 'simulation']) $(`arb-view-${name}`).hidden = view !== name;
+  const listView = view === 'opportunities' || view === 'market';
+  $('arb-filter-area').hidden = !listView; $('arb-pagination').hidden = !listView; $('arb-export').hidden = !listView;
+  for (const id of ['arb-profit', 'arb-roi', 'arb-sort']) $(id).closest('label').hidden = view === 'market';
+  for (const name of ['opportunities', 'market', 'simulation']) { const link = $(`arb-tab-${name}`); link.setAttribute('aria-selected', String(view === name)); link.tabIndex = view === name ? 0 : -1; }
+  if (view === 'item' && !itemTabs.includes(selectedItem)) { itemTabs.push(selectedItem); itemTabs = itemTabs.slice(-20); saveItemTabs(itemTabs); }
+  renderItemTabs();
+  if (changed) { page = 0; lastRendered = ''; }
+  if (snapshot) { renderOverview(); if (listView) renderTables(); else if (view === 'item') showItem(selectedItem); }
+  if (view === 'simulation') refreshSavedRuns();
+  if (view === 'simulation' && snapshot) {
+    const first = snapshot.history?.firstObservation;
+    const last = Math.max(...MARKET_NAMES.map(name => snapshot.markets[name].snapshot));
+    const coverage = Number.isFinite(first) ? Math.max(0, Math.floor((last - first) / HOUR)) : 0;
+    $('sim-data-note').textContent = `Collected replay currently spans about ${coverage}h. Replay uses only observed hourly coverage; choose a snapshot scenario for a longer fixed-price horizon. Sale proceeds remain unavailable for the selected mail delay after a modeled sale.`;
   }
-  series.forEach(({ label, data }, index) => {
-    let path = '', previousT;
-    data.series.t.forEach((t, i) => {
-      const price = data.series.ask[i];
-      if (!Number.isFinite(price)) { previousT = undefined; return; }
-      const x = 75 + (t - minX) / (maxX - minX || 1) * 670;
-      const y = 187 - (price - minY) / (maxY - minY || 1) * 165;
-      path += `${previousT && t - previousT < 2.5 * 3600000 ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)} `; previousT = t;
+  if (active()) load();
+}
+
+function renderItemTabs() {
+  const signature = itemTabs.map(id => `${id}:${item(id).name}`).join('|');
+  if (signature === itemTabSignature) {
+    for (const link of $('arb-item-tabs').querySelectorAll('[data-item-tab]')) {
+      const selected = view === 'item' && selectedItem === Number(link.dataset.itemTab);
+      link.setAttribute('aria-selected', String(selected)); link.tabIndex = selected ? 0 : -1;
+    }
+    return;
+  }
+  const focusedId = document.activeElement?.dataset?.itemTab;
+  const fragment = document.createDocumentFragment();
+  for (const id of itemTabs) {
+    const wrap = create('span', 'arb-item-tab-wrap'), link = create('a', 'arb-subtab', item(id).name);
+    link.href = `#arbitrage/item/${id}`; link.dataset.itemTab = id; link.role = 'tab'; link.setAttribute('aria-selected', String(view === 'item' && selectedItem === id)); link.setAttribute('aria-controls', 'arb-view-item'); link.tabIndex = view === 'item' && selectedItem === id ? 0 : -1;
+    const close = create('button', '', '×'); close.type = 'button'; close.dataset.closeItem = id; close.setAttribute('aria-label', `Close ${item(id).name} tab`);
+    close.addEventListener('click', () => {
+      itemTabs = itemTabs.filter(value => value !== id); saveItemTabs(itemTabs); renderItemTabs();
+      if (view === 'item' && selectedItem === id) location.hash = itemTabs.length ? `arbitrage/item/${itemTabs.at(-1)}` : 'arbitrage/opportunities';
     });
-    const node = document.createElementNS(ns, 'path'); node.setAttribute('d',path); node.setAttribute('fill','none'); node.setAttribute('stroke', index ? '#91cda8' : '#e4c381'); node.setAttribute('stroke-width','2'); svg.append(node);
-    addText(75 + index * 210, 230, label, index ? '#91cda8' : '#e4c381');
-  });
-  addText(75, 207, new Date(minX).toLocaleDateString()); addText(665, 207, new Date(maxX).toLocaleDateString()); host.append(svg);
-  const caption = document.createElement('p'); caption.textContent = 'Lowest listed unit prices over 7 days. Gaps remain visible; these are asks, not completed-sale prices.'; host.append(caption);
+    wrap.append(link, close); fragment.append(wrap);
+  }
+  $('arb-item-tabs').replaceChildren(fragment);
+  itemTabSignature = signature;
+  if (focusedId) $('arb-item-tabs').querySelector(`[data-item-tab="${focusedId}"]`)?.focus({ preventScroll: true });
+}
+
+function updateSearch() {
+  page = 0; renderTables();
+  const query = $('arb-search').value.trim().toLowerCase();
+  const selectedId = query === searchQuery ? searchMatches[searchSelection]?.id : null;
+  searchQuery = query;
+  if (!query || !snapshot) {
+    searchSelection = -1; searchMatches = [];
+    $('arb-search-results').replaceChildren(); $('arb-search-results').hidden = true;
+    $('arb-search').setAttribute('aria-expanded', 'false'); $('arb-search').removeAttribute('aria-activedescendant'); return;
+  }
+  searchMatches = searchIndex.filter(meta => meta.lower.includes(query) || String(meta.id) === query).sort((a, b) => Number(String(b.id) === query) - Number(String(a.id) === query) || Number(b.lower.startsWith(query)) - Number(a.lower.startsWith(query)) || a.name.localeCompare(b.name)).slice(0, 8);
+  searchSelection = selectedId == null ? -1 : searchMatches.findIndex(match => match.id === selectedId);
+  const fragment = document.createDocumentFragment();
+  for (const [position, match] of searchMatches.entries()) {
+    const anchor = create('a', 'arb-search-result'); anchor.id = `arb-search-option-${position}`; anchor.href = `#arbitrage/item/${match.id}`; anchor.role = 'option'; anchor.setAttribute('aria-selected', String(position === searchSelection));
+    anchor.append(itemIcon(item(match.id)), create('span', '', match.name), create('small', '', `#${match.id}`));
+    anchor.addEventListener('click', () => { $('arb-search-results').hidden = true; $('arb-search').setAttribute('aria-expanded', 'false'); }); fragment.append(anchor);
+  }
+  if (!searchMatches.length) fragment.append(create('div', 'arb-search-empty', 'No matching collected items. Try another name or item ID.'));
+  $('arb-search-results').replaceChildren(fragment); $('arb-search-results').hidden = false; $('arb-search').setAttribute('aria-expanded', 'true');
+  if (searchSelection >= 0) $('arb-search').setAttribute('aria-activedescendant', `arb-search-option-${searchSelection}`);
+  else $('arb-search').removeAttribute('aria-activedescendant');
+}
+
+async function getDetail(name, id) {
+  const key = `${snapshot.markets[name].key}/${snapshot.markets[name].snapshot}/${id}/${Math.floor(Date.now() / HOUR)}`;
+  if (detailCache.size > 120) detailCache.delete(detailCache.keys().next().value);
+  if (!detailCache.has(key)) {
+    detailCache.set(key, fetch(`https://auctionhouse.tk.gg/api/m/${snapshot.markets[name].key}/item/${id}?hours=720`, { signal: AbortSignal.timeout(30000) }).then(async response => {
+      if (!response.ok) throw new Error(`${MARKET_LABELS[name]} detail unavailable (${response.status})`);
+      const data = await response.json();
+      if (data.item?.id !== id || data.house?.key !== snapshot.markets[name].key) throw new Error('Item history returned a different item or market.');
+      return data;
+    }).catch(error => { detailCache.delete(key); throw error; }));
+  }
+  return detailCache.get(key);
+}
+
+async function getCollectedHistory(id) {
+  const key = `${snapshot.fingerprint}/${id}`;
+  if (historyCache.size > 100) historyCache.delete(historyCache.keys().next().value);
+  if (!historyCache.has(key)) {
+    historyCache.set(key, fetch(`${localDataUrl(snapshot.history?.baseUrl, 'data/history/')}${id}.json`, { signal: AbortSignal.timeout(30000) }).then(async response => {
+      if (!response.ok) return null;
+      const data = await response.json(); return data.itemId === id ? data : null;
+    }).catch(() => null));
+  }
+  return historyCache.get(key);
+}
+
+function renderItemSummary(id) {
+  const meta = item(id), host = $('arb-item-identity'); host.className = 'arb-item-identity'; host.replaceChildren(itemIcon(meta, 44));
+  const title = create('div'); title.append(create('h3', '', meta.name), create('p', '', `${meta.category} · Item #${id}${meta.itemLevel ? ` · Item level ${meta.itemLevel}` : ''}`)); title.querySelector('h3').id = 'arb-item-title'; host.append(title);
+  const cards = document.createDocumentFragment();
+  for (const name of MARKET_NAMES) {
+    const stats = meta.markets[name], market = snapshot.markets[name];
+    const card = create('section', `arb-market-card market-${name}`); card.dataset.market = name;
+    card.append(create('h4', '', MARKET_LABELS[name]), moneyNode(stats?.ask));
+    const list = create('dl');
+    for (const [label, value] of [['Orders', formatCount(stats?.listings)], ['Units listed', formatCount(stats?.listed)], ['Est. units / day', formatEstimate(salesPerDay(stats))], ['Sales coverage', `${formatCount(stats?.salesCoverageHours ?? stats?.flowHours)}h`]]) list.append(create('dt', '', label), create('dd', '', value));
+    card.append(list, create('p', 'arb-market-time', stats ? formatTime(market.snapshot) : 'No current market record · availability unknown')); cards.append(card);
+  }
+  $('arb-item-markets').replaceChildren(cards);
+  const vendor = $('arb-item-vendor'); vendor.replaceChildren();
+  for (const [label, value] of [['Vendor pays you', meta.vendorCopper], ['Vendor charges', meta.vendorBuyCopper]]) { const span = create('span'); span.append(create('strong', '', label), moneyNode(value)); vendor.append(span); }
+  vendor.append(create('small', 'arb-muted', 'Recorded vendor values; stock and access are not guaranteed.'));
+  const context = $('arb-item-risk'); context.replaceChildren();
+  const reasons = [];
+  for (const name of MARKET_NAMES) {
+    const assessment = assessPrice(meta.markets[name], meta, { snapshotTime: snapshot.markets[name].snapshot });
+    for (const reason of assessment.reasons) reasons.push(`${MARKET_LABELS[name]}: ${reason}`);
+  }
+  if (meta.nonCommodity) reasons.push('Gear, recipes, and individual variants have less certain sales estimates.');
+  if (!reasons.length) reasons.push('No large price anomaly detected from the available references. This does not guarantee a sale.');
+  for (const reason of reasons) context.append(create('li', '', reason));
+}
+
+async function showItem(id) {
+  if (!snapshot || !id) return;
+  const request = ++itemRequest; currentHistory = null; currentDetails = {};
+  renderItemSummary(id); $('arb-item-history-status').textContent = 'Loading collected history and current books…'; $('arb-item-chart').replaceChildren(); $('arb-depth-result').textContent = 'Loading price-level depth…';
+  const own = getCollectedHistory(id).then(data => { if (request === itemRequest && selectedItem === id) { currentHistory = data; renderItemChart(); } });
+  const sources = await Promise.allSettled(MARKET_NAMES.map(async name => ({ name, data: await getDetail(name, id) })));
+  if (request !== itemRequest || selectedItem !== id || view !== 'item') return;
+  let unavailable = 0;
+  for (const source of sources) { if (source.status === 'fulfilled') currentDetails[source.value.name] = source.value.data; else unavailable++; }
+  await own;
+  if (request !== itemRequest) return;
+  renderItemChart(); updateDepth();
+  if (unavailable) $('arb-item-history-status').textContent += ` ${unavailable} provider market response(s) unavailable; collected data is retained.`;
+}
+
+function renderItemChart() {
+  if (!snapshot || view !== 'item') return;
+  const metric = $('arb-history-metric').value, hours = Number($('arb-history-range').value), cutoff = Date.now() - hours * HOUR;
+  const series = Object.fromEntries(MARKET_NAMES.map(name => [name, new Map()]));
+  let providerPoints = 0, collectedPoints = 0;
+  for (const name of MARKET_NAMES) {
+    const provider = currentDetails[name];
+    if (provider && $('arb-provider-history').checked) {
+      for (const [i, t] of (provider.series?.t || []).entries()) {
+        if (t < cutoff) continue;
+        const point = { t, ask: provider.series.ask?.[i], listed: provider.series.listed?.[i], listings: provider.series.listings?.[i] };
+        // Do not label an hourly sold count as a daily estimate.
+        if (metric === 'vol24') continue;
+        series[name].set(t, point); providerPoints++;
+      }
+      const daily = provider.daily;
+      if (daily?.f && metric === 'ask') {
+        const at = Object.fromEntries(daily.f.map((field, i) => [field, i]));
+        for (const row of daily.rows || []) {
+          const t = row[at.d] + 24 * HOUR - 1;
+          if (t < cutoff || t > Date.now() || series[name].has(t)) continue;
+          if ((provider.series?.t || []).some(hour => Math.abs(hour - t) < 24 * HOUR)) continue;
+          series[name].set(t, { t, ask: row[at.close], daily: true }); providerPoints++;
+        }
+      }
+    }
+    const own = currentHistory?.markets?.[name];
+    if (own) {
+      const fields = currentHistory.fields || [];
+      for (const row of own.points || []) {
+        const t = row[0]; if (t < cutoff) continue;
+        series[name].set(t, { t, ...Object.fromEntries(fields.map((field, i) => [field, row[i + 1]])) }); collectedPoints++;
+      }
+      const dailyAt = Object.fromEntries((currentHistory.dailyFields || []).map((field, i) => [field, i + 1]));
+      const hourlyDays = new Set((own.points || []).map(point => Math.floor(point[0] / (24 * HOUR))));
+      for (const row of own.daily || []) {
+        const t = row[0]; if (t < cutoff || series[name].has(t)) continue;
+        if (hourlyDays.has(Math.floor(t / (24 * HOUR)))) continue;
+        if (metric !== 'ask' && metric !== 'vol24') continue;
+        const coverage = row[dailyAt.salesCoverageHours];
+        series[name].set(t, { t, ask: row[dailyAt.close], vol24: coverage >= 18 ? row[dailyAt.soldUnits] * 24 / coverage : null, daily: true }); collectedPoints++;
+      }
+    }
+  }
+  const arrays = Object.fromEntries(MARKET_NAMES.map(name => [name, [...series[name].values()]]));
+  drawHistory($('arb-item-chart'), arrays, { metric, emptyText: metric === 'vol24' ? 'Daily-demand history needs more collected coverage. The current estimate is shown in the market cards.' : 'No recorded prices in this range yet. History will grow with each distinct hourly observation.' });
+  $('arb-item-history-status').textContent = `${formatCount(collectedPoints)} collected observations${$('arb-provider-history').checked ? ` · ${formatCount(providerPoints)} provider price observations` : ''}. All timestamps are source observations; gaps stay unknown.`;
 }
 
 function updateDepth() {
-  const quantity = Number($('arb-quantity').value);
-  const result = acquisitionCost(selectedBook, quantity);
-  $('arb-depth-result').textContent = !result ? 'Enter a whole number of units.' : result.complete ?
-    `${count(quantity)} units cost ${money(result.costCopper)} (${money(result.costCopper / quantity)} per unit) in the returned book.` :
-    `Only ${count(result.filled)} of ${count(quantity)} units are covered, costing ${money(result.costCopper)}. Further depth is unknown.`;
+  const name = $('arb-book-market').value, detail = currentDetails[name], quantity = Number($('arb-quantity').value);
+  $('arb-source-link').href = snapshot ? `https://auctionhouse.tk.gg/m/${snapshot.markets[name].key}/${selectedItem}` : '#';
+  if (!detail) { $('arb-depth-result').textContent = 'Current price-level depth is unavailable for this market.'; return; }
+  const quote = acquisitionCost(detail.book || [], quantity);
+  $('arb-depth-result').textContent = !quote ? 'Enter a positive whole number of units.' : quote.complete ? `${formatCount(quantity)} units cost ${moneyText(quote.costCopper)} in the returned book. Updated ${formatTime(detail.bookT || detail.house.snapshot)}.` : `Only ${formatCount(quote.filled)} of ${formatCount(quantity)} units are covered, costing ${moneyText(quote.costCopper)}. Additional depth is unknown.`;
 }
 
-async function showDetail(item) {
-  const request = ++detailRequest;
-  const dialog = $('arb-detail');
-  $('arb-detail-title').textContent = item.name;
-  $('arb-detail-status').textContent = 'Loading history and current price levels…';
-  $('arb-chart').replaceChildren(); selectedBook = []; $('arb-depth-result').textContent = ''; $('arb-quantity').value = '1';
-  $('arb-source-link').href = `https://auctionhouse.tk.gg/m/${snapshot.markets[item.source].key}/${item.id}`;
-  if (!dialog.open) dialog.showModal();
+function download(name, body, type = 'text/csv;charset=utf-8') { const url = URL.createObjectURL(new Blob([body], { type })), link = create('a'); link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
+function exportTable() {
+  if (view === 'opportunities') download(`forever-${$('arb-route').value}.csv`, '\uFEFF' + rowsToCsv(filtered));
+  else {
+    const header = ['Item', 'Item ID', ...MARKET_NAMES.flatMap(name => [`${name} unit gold`, `${name} orders`, `${name} units`, `${name} estimated units/day`]), 'Vendor sell gold'];
+    const rows = filtered.map(row => [row.name, row.id, ...MARKET_NAMES.flatMap(name => [row.markets[name]?.ask == null ? null : row.markets[name].ask / 10000, row.markets[name]?.listings, row.markets[name]?.listed, salesPerDay(row.markets[name])]), row.vendorCopper == null ? null : row.vendorCopper / 10000]);
+    download('forever-eu-normal-markets.csv', '\uFEFF' + [header, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n'));
+  }
+}
+
+async function refreshSavedRuns(selected) {
+  try { runRecords = await savedRuns(); } catch { runRecords = []; }
+  const select = $('sim-saved-runs'), value = selected ?? select.value;
+  select.replaceChildren(new Option('Current run', ''));
+  for (const run of runRecords) select.append(new Option(`${formatTime(run.savedAt)} · ${run.result.hours}h · ${moneyText(run.result.totals.startingCopper)}`, run.id));
+  select.value = value;
+  $('sim-delete').disabled = !select.value;
+}
+
+async function runSimulation(event) {
+  event.preventDefault(); if (!snapshot || simulationWorker) return;
+  const input = { snapshot, startingCopper: Math.round(field('sim-start-gold') * 10000), hours: field('sim-hours'), waitHours: field('sim-wait-hours'), listingDurationHours: Number($('sim-duration').value), route: $('sim-route').value, marketShare: field('sim-market-share') / 100, maxPerItem: field('sim-max-item'), mode: $('sim-mode').value, dataMode: $('sim-data-mode').value, seed: field('sim-seed'), maxTrades: 1000, minBuyOrders: field('sim-buy-orders'), minSellOrders: field('sim-sell-orders') };
+  const request = ++simulationRequest; $('sim-run').disabled = true; $('sim-cancel').hidden = false; $('sim-status').textContent = 'Preparing the collected data. The simulation runs in a background worker…';
   try {
-    const [buy, sell] = await Promise.all([getDetail(snapshot.markets[item.source], item.id), getDetail(snapshot.markets[item.destination], item.id)]);
-    if (request !== detailRequest || !dialog.open) return;
-    selectedBook = buy.book || [];
-    $('arb-detail-status').textContent = `${snapshot.markets[item.source].label}: ${date(buy.bookT || buy.house.snapshot)} · ${snapshot.markets[item.destination].label}: ${date(sell.bookT || sell.house.snapshot)} · ${buy.bookMore || 0} further buy-side price levels omitted`;
-    chart([{label:snapshot.markets[item.source].label,data:buy},{label:snapshot.markets[item.destination].label,data:sell}]); updateDepth();
-  } catch (error) { if (request === detailRequest) $('arb-detail-status').textContent = error.message; }
+    if (input.dataMode !== 'snapshot') {
+      if (!historyForSimulation || historyForSimulationVersion !== snapshot.fingerprint) {
+        const response = await fetch(localDataUrl(snapshot.history?.simulationUrl, 'data/simulation-history.json'), { signal: AbortSignal.timeout(30000) });
+        historyForSimulation = response.ok ? await response.json() : null; historyForSimulationVersion = snapshot.fingerprint;
+      }
+      input.history = historyForSimulation;
+    }
+    if (request !== simulationRequest) return;
+    const worker = new Worker('assets/simulation-worker.js?v=20261215-workspace', { type: 'module' }); simulationWorker = worker;
+    worker.onmessage = async ({ data }) => {
+      if (request !== simulationRequest) return;
+      worker.terminate(); simulationWorker = null; $('sim-run').disabled = false; $('sim-cancel').hidden = true;
+      if (data.error) { $('sim-status').textContent = data.error; return; }
+      currentRun = { input: { ...input, snapshot: undefined, history: undefined }, result: data.result };
+      ledgerLimit = 200; renderSimulation(currentRun);
+      try {
+        const record = await saveRun(currentRun);
+        await refreshSavedRuns(record?.id || '');
+        $('sim-status').textContent = `${data.result.dataMode === 'recorded-replay' ? 'Recorded-history replay' : 'Current-snapshot scenario'} completed in ${Math.round(data.elapsedMs)} ms. ${record ? 'Saved in this browser.' : 'Browser storage is unavailable; export the operations to keep this run.'}`;
+      } catch { $('sim-status').textContent = 'Run completed. Browser storage is full or unavailable; export the operations to keep it.'; }
+    };
+    worker.onerror = error => { if (request === simulationRequest) { worker.terminate(); simulationWorker = null; $('sim-run').disabled = false; $('sim-cancel').hidden = true; $('sim-status').textContent = `Simulation failed: ${error.message}`; } };
+    worker.postMessage(input);
+  } catch (error) { $('sim-status').textContent = `Unable to run simulation: ${error.message}`; $('sim-run').disabled = false; $('sim-cancel').hidden = true; }
 }
 
+function renderSimulation(run) {
+  const result = run.result, totals = result.totals, host = $('sim-results'); host.replaceChildren();
+  const grid = create('div', 'sim-results-grid');
+  for (const [label, value, numeric] of [['Spendable cash', totals.cashCopper], ['Conservative equity', totals.finalEquityCopper], ['Realized profit / loss', totals.realizedProfitCopper], ['Total scenario profit / loss', totals.netProfitCopper], ['Unsold inventory value', totals.inventoryValueCopper], ['Deposits still reserved', totals.depositsHeldCopper], ['Pending sale proceeds', totals.pendingProceedsCopper], ['Pending deposit refunds', totals.pendingDepositCopper], ['AH fees paid', totals.feesCopper], ['Deposits forfeited', totals.depositLostCopper], ['Estimated units sold', totals.unitsSold, true], ['Unsold units', totals.unsoldUnits, true]]) {
+    const card = create('div', 'sim-result-card'); card.append(create('small', '', label), numeric ? create('span', '', formatEstimate(value)) : moneyNode(value)); grid.append(card);
+  }
+  host.append(grid);
+  const notes = create('details', 'sim-assumptions'); notes.open = true; notes.append(create('summary', '', `${result.dataMode === 'recorded-replay' ? 'Recorded replay' : 'Snapshot scenario'} · ${result.hours} hours · ${formatEstimate(totals.roiPercent)}% conservative ROI · assumptions & limitations`));
+  const list = create('ul'); for (const warning of result.warnings || []) list.append(create('li', '', warning));
+  list.append(create('li', '', `${result.assumptions.waitHours}h mail delay after each modeled sale; ${result.assumptions.auctionCut * 100}% auction cut; ${result.assumptions.depositRatePerTwoHours * 100}% of vendor sell value reserved per 2h of listing.`));
+  for (const field of ['depth', 'stock', 'valuation', 'sales', 'depositPostings']) if (result.assumptions[field]) list.append(create('li', '', result.assumptions[field]));
+  notes.append(list); host.append(notes);
+  if (result.equityCurve?.length) { const chart = create('div', 'arb-chart'); chart.style.marginTop = '12px'; host.append(chart); drawEquity(chart, result.equityCurve); }
+  $('sim-export').disabled = false; renderLedger();
+}
+
+function renderLedger() {
+  const operations = currentRun?.result.operations || [], host = $('sim-ledger');
+  const table = create('table', 'arb-table'), thead = create('thead'), head = create('tr');
+  for (const label of ['Hour', 'Operation', 'Item', 'Units', 'Unit price', 'Cash change', 'Cash after']) head.append(create('th', '', label));
+  thead.append(head); table.append(thead); const tbody = create('tbody');
+  for (const operation of operations.slice(0, ledgerLimit)) {
+    const row = create('tr'); row.dataset.operation = operation.type; row.dataset.hour = operation.hour; row.dataset.position = operation.positionId;
+    row.title = operation.note || '';
+    cell(row, `${operation.hour}h`); cell(row, operation.type, 'operation-type'); cell(row, itemLink({ id: operation.itemId, name: operation.itemName }, { small: true })); cell(row, formatEstimate(operation.quantity)); cell(row, moneyNode(operation.unitPriceCopper)); cell(row, moneyNode(operation.cashDeltaCopper)); cell(row, moneyNode(operation.cashCopper)); tbody.append(row);
+  }
+  if (!operations.length) { const row = create('tr'); cell(row, 'No trades met this scenario’s capital, liquidity, price, and deposit requirements.', 'arb-empty').colSpan = 7; tbody.append(row); }
+  table.append(tbody); host.replaceChildren(table);
+  if (operations.length > ledgerLimit) {
+    const more = create('button', 'arb-button', `Show next ${Math.min(200, operations.length - ledgerLimit)} operations (${formatCount(operations.length)} total)`); more.type = 'button'; more.style.margin = '10px'; more.addEventListener('click', () => { const top = host.scrollTop; ledgerLimit += 200; renderLedger(); host.scrollTop = top; }); host.append(more);
+  }
+}
+
+$('arb-search-form').addEventListener('submit', event => { event.preventDefault(); clearTimeout(searchTimer); updateSearch(); const match = searchMatches[searchSelection >= 0 ? searchSelection : 0]; if (match) { location.hash = `arbitrage/item/${match.id}`; $('arb-search-results').hidden = true; $('arb-search').setAttribute('aria-expanded', 'false'); } });
+$('arb-search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(updateSearch, 90); });
+$('arb-search').addEventListener('keydown', event => {
+  if (event.key === 'Escape') { $('arb-search-results').hidden = true; $('arb-search').setAttribute('aria-expanded', 'false'); }
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault(); if ($('arb-search-results').hidden) updateSearch(); if (!searchMatches.length) return;
+    searchSelection = (searchSelection + (event.key === 'ArrowDown' ? 1 : -1) + searchMatches.length) % searchMatches.length;
+    for (const [position, option] of [...$('arb-search-results').children].entries()) option.setAttribute('aria-selected', String(position === searchSelection));
+    $('arb-search').setAttribute('aria-activedescendant', `arb-search-option-${searchSelection}`);
+  }
+});
+document.addEventListener('pointerdown', event => {
+  if (!event.target.closest('.arb-search')) { $('arb-search-results').hidden = true; $('arb-search').setAttribute('aria-expanded', 'false'); }
+  if (!event.target.closest('.arb-advanced')) document.querySelector('.arb-advanced').open = false;
+});
+document.addEventListener('focusin', event => { if (!event.target.closest('.arb-advanced')) document.querySelector('.arb-advanced').open = false; });
+document.addEventListener('keydown', event => { if (event.key === 'Escape') document.querySelector('.arb-advanced').open = false; });
+document.addEventListener('keydown', event => { if (active() && event.key === '/' && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) { event.preventDefault(); $('arb-search').focus(); } });
 $('arb-filters').addEventListener('submit', event => event.preventDefault());
-for (const id of ['arb-search','arb-profit','arb-roi','arb-volume','arb-quiet','arb-fee','arb-cost']) $(id).addEventListener('input', () => { page = 0; render(); });
-$('arb-route').addEventListener('change', () => {
-  if (snapshot) $('arb-fee').value = String(snapshot.markets[ROUTES[$('arb-route').value][1]].fee * 100);
-  page = 0; render();
+for (const id of ['arb-profit', 'arb-roi', 'arb-volume', 'arb-buy-orders', 'arb-sell-orders', 'arb-max-supply', 'arb-confidence', 'arb-hide-suspicious', 'arb-quiet', 'arb-vendor-only']) $(id).addEventListener('input', () => { page = 0; renderTables(); });
+for (const id of ['arb-fee', 'arb-cost']) $(id).addEventListener('input', () => { page = 0; clearCalculations(); renderTables(); });
+$('arb-route').addEventListener('change', () => { if (snapshot) $('arb-fee').value = snapshot.markets[ROUTES[$('arb-route').value][1]].fee * 100; page = 0; clearCalculations(); renderTables(); });
+$('arb-sort').addEventListener('change', () => { sort = $('arb-sort').value; direction = ['name', 'supplyDays'].includes(sort) ? 1 : -1; page = 0; lastRendered = ''; renderTables(); });
+for (const button of document.querySelectorAll('[data-sort],[data-market-sort]')) button.addEventListener('click', () => {
+  if (button.dataset.marketSort) { marketDirection = marketSort === button.dataset.marketSort ? -marketDirection : button.dataset.marketSort === 'name' ? 1 : -1; marketSort = button.dataset.marketSort; }
+  else { direction = sort === button.dataset.sort ? -direction : button.dataset.sort === 'name' ? 1 : -1; sort = button.dataset.sort; if ([...$('arb-sort').options].some(option => option.value === sort)) $('arb-sort').value = sort; }
+  page = 0; lastRendered = ''; renderTables();
 });
-document.querySelectorAll('[data-sort]').forEach(button => button.addEventListener('click', () => {
-  direction = sort === button.dataset.sort ? -direction : button.dataset.sort === 'name' ? 1 : -1;
-  sort = button.dataset.sort; page = 0;
-  document.querySelectorAll('[data-sort]').forEach(other => { other.closest('th').removeAttribute('aria-sort'); other.textContent = other.textContent.replace(/ [↑↓]$/, ''); });
-  button.closest('th').setAttribute('aria-sort', direction === 1 ? 'ascending' : 'descending'); button.textContent += direction === 1 ? ' ↑' : ' ↓'; render();
-}));
-$('arb-prev').addEventListener('click', () => { page--; render(); });
-$('arb-next').addEventListener('click', () => { page++; render(); });
-$('arb-export').addEventListener('click', () => {
-  const blob = new Blob(['\uFEFF', rowsToCsv(filtered)], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob), link = document.createElement('a');
-  link.href = url; link.download = `wow-forever-eu-normal-${$('arb-route').value}.csv`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+for (const button of document.querySelectorAll('[data-preset]')) button.addEventListener('click', () => {
+  const wide = button.dataset.preset === 'wide', liquid = button.dataset.preset === 'liquid';
+  for (const [id, value] of [['arb-buy-orders', wide ? 0 : liquid ? 10 : 3], ['arb-sell-orders', wide ? 0 : liquid ? 10 : 3], ['arb-volume', wide ? 0 : liquid ? 20 : 1], ['arb-profit', wide ? 0 : .1], ['arb-roi', wide ? 0 : 5], ['arb-max-supply', liquid ? 14 : '']]) $(id).value = value;
+  $('arb-quiet').checked = !wide; $('arb-hide-suspicious').checked = true;
+  for (const other of document.querySelectorAll('[data-preset]')) other.setAttribute('aria-pressed', String(other === button));
+  page = 0; renderTables();
 });
-$('arb-detail-close').addEventListener('click', () => $('arb-detail').close());
-$('arb-quantity').addEventListener('input', updateDepth);
-document.addEventListener('tabchange', event => { if (event.detail.tab === 'arbitrage') load(); });
-if ($('panel-arbitrage').classList.contains('active')) load();
-setInterval(() => { if ($('panel-arbitrage').classList.contains('active')) { if (snapshot) { renderOverview(); render(); } load(); } }, 60000);
+$('arb-prev').addEventListener('click', () => { page--; renderTables(); }); $('arb-next').addEventListener('click', () => { page++; renderTables(); });
+$('arb-page-size').addEventListener('change', () => { page = 0; lastRendered = ''; renderTables(); });
+$('arb-refresh').addEventListener('click', () => load(true)); $('arb-export').addEventListener('click', exportTable);
+for (const id of ['arb-history-range', 'arb-history-metric', 'arb-provider-history']) $(id).addEventListener('change', renderItemChart);
+for (const id of ['arb-book-market', 'arb-quantity']) $(id).addEventListener('input', updateDepth);
+$('arb-copy-link').addEventListener('click', async () => { try { await navigator.clipboard.writeText(location.href); $('arb-copy-link').textContent = 'Link copied'; setTimeout(() => { $('arb-copy-link').textContent = 'Copy item link'; }, 1800); } catch { $('arb-item-history-status').textContent = `Item link: ${location.href}`; } });
+$('arb-workspace-tabs').addEventListener('keydown', event => {
+  if (event.target.getAttribute('role') !== 'tab') return;
+  const links = [...$('arb-workspace-tabs').querySelectorAll('[role="tab"]')], position = links.indexOf(event.target);
+  const next = event.key === 'ArrowRight' ? (position + 1) % links.length : event.key === 'ArrowLeft' ? (position + links.length - 1) % links.length : event.key === 'Home' ? 0 : event.key === 'End' ? links.length - 1 : null;
+  if (next != null) { event.preventDefault(); links[next].focus(); links[next].click(); }
+});
+$('sim-form').addEventListener('submit', runSimulation);
+$('sim-cancel').addEventListener('click', () => { simulationRequest++; simulationWorker?.terminate(); simulationWorker = null; $('sim-run').disabled = !snapshot; $('sim-cancel').hidden = true; $('sim-status').textContent = 'Simulation stopped. Previously completed results remain available.'; });
+$('sim-saved-runs').addEventListener('change', () => { const record = runRecords.find(run => run.id === $('sim-saved-runs').value); $('sim-delete').disabled = !record; if (record) { currentRun = record; ledgerLimit = 200; renderSimulation(record); $('sim-status').textContent = `Saved run from ${formatTime(record.savedAt)}. Inputs and operations are stored locally in this browser.`; } });
+$('sim-delete').addEventListener('click', async () => { const id = $('sim-saved-runs').value; if (!id) return; try { await deleteRun(id); await refreshSavedRuns(''); $('sim-status').textContent = 'Saved run deleted from this browser. The displayed result remains available until replaced.'; } catch { $('sim-status').textContent = 'Unable to delete the saved run.'; } });
+$('sim-export').addEventListener('click', () => { if (currentRun) download(`forever-simulation-${Date.now()}.json`, JSON.stringify(currentRun, null, 2), 'application/json'); });
+document.addEventListener('tabchange', event => { if (event.detail.tab === 'arbitrage') activateWorkspace(); });
+document.addEventListener('visibilitychange', () => { if (active()) { renderOverview(); load(); } });
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (view === 'item' && snapshot) renderItemChart();
+    if (view === 'simulation' && currentRun) {
+      const chart = $('sim-results').querySelector('.arb-chart');
+      if (chart) drawEquity(chart, currentRun.result.equityCurve);
+    }
+  }, 100);
+});
+setInterval(() => { if (!active()) return; renderOverview(); load(); }, 60000);
+activateWorkspace();

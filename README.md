@@ -7,7 +7,7 @@ Plain HTML/CSS/JavaScript, with Cem Manit, Ballin 3, and Arbitrage tabs. The sca
 Python 3.11+ and Node 24 are sufficient. The collector has no third-party Python dependencies or API key requirement.
 
 ```powershell
-python collector/collect.py
+python collector/collect.py --previous .local/output/state.json.gz --history .local/output/history-state.json.gz
 python collector/build_site.py
 python collector/serve.py
 ```
@@ -21,7 +21,7 @@ Open `http://localhost:8000/#arbitrage`. `_site/` and `.local/` are ignored by G
 3. If the `github-pages` environment restricts deployment branches, allow the default branch.
 4. Open **Actions → Refresh auction markets → Run workflow** on the default branch. No extra secrets are required: the built-in `GITHUB_TOKEN` reads previous artifacts and deploys Pages.
 
-No remote settings, pushes, or deployments were performed during local implementation. The workflow also runs on relevant code pushes to `main` or `forever`. Its schedule is **27 minutes past every UTC hour**. Runs are best-effort, so timestamps remain visible.
+The workflow also runs on relevant code pushes to `main` or `forever`. Its schedule is **27 minutes past every UTC hour**. Runs are best-effort, so timestamps remain visible. Hourly data updates deploy through Pages without committing data to Git.
 
 Each run validates the collector and ranking calculations, restores recent state, fetches the three market overviews, saves compressed data, stages the site, and deploys it. Overlapping runs are serialized. A run within an hour of the retained last fetch reuses state rather than re-polling the provider. If a house fails, retained data is used with a warning; a first run with no usable fallback fails visibly.
 
@@ -29,7 +29,11 @@ Each run validates the collector and ranking calculations, restores recent state
 
 Hourly data does **not** produce commits. GitHub Pages deployments update `data/latest.json` independently of source history. Opening the Arbitrage tab loads it; an open tab checks again every five minutes and updates the table in place. The browser rechecks freshness every minute. A normal reload also checks the latest data. Timestamps refer to source snapshots, not deployment times.
 
-The third tab supports routes, item search, profit/ROI/volume filters, fee and cost allowance, sorting, pagination, and numeric-gold CSV export. Clicking an item fetches seven days of provider history and current price-level depth on demand. The purchase calculator walks the returned depth and reports shortfalls. It does not assume every unit is available at the cheapest ask.
+The third tab is a compact auction workspace: Opportunities, All markets, Simulation, and persistent item tabs. Prices use gold/silver/copper; CSV exports retain numeric gold. Alliance/Horde/Blackwater use blue/red/gold accents. Search is always accessible, and item links such as #arbitrage/item/3427 work directly. Independent buy/sell order filters count auctions rather than units. Each market can be sorted by price, orders, stock, and estimated daily sales. Balanced/liquid/wide presets, risk scoring, historical price caps, and explainable spike filtering help prune misleading spreads.
+
+Item tabs show local icons, recorded vendor sell/buy prices, current three-market prices, collected history, optional provider history, and depth-aware purchase costs. Unknown values stay unknown. The large rotating/blurred background effects have been removed, dashboard code is loaded only on demand, decoded markets and formatters are cached, search is debounced, and unchanged snapshots preserve table rows.
+
+Simulation runs in a Web Worker. It reserves deposits before listing, applies AH cuts, loses deposits on expiries, and locks proceeds plus refundable deposits for at least one hour after modeled sales. It separates cash, unsold inventory, deposits, receivables, and profit. Recorded replay uses only observations available at each decision time, with an explicit 200-item liquidity-selected universe; limited coverage shortens replay. A snapshot scenario holds current prices/demand constant without replenishing frozen stock. Expected mode may use fractional expected sales; seeded mode samples reproducible hypothetical demand. Runs and operation ledgers are saved in this browser with IndexedDB (up to ten runs), with export/delete controls. These are planning estimates, not executed transactions or guaranteed returns.
 
 ## Storage and retention
 
@@ -61,7 +65,7 @@ To estimate independently, a future collector would need raw Blizzard auctions w
 
 ```powershell
 python -m unittest discover -s tests -p 'test_*.py' -v
-node --test tests/arbitrage.test.mjs
+node --test tests/*.test.mjs
 python collector/build_site.py
 npm install --prefix .local/browser-tools --no-save playwright-core
 node tests/browser-check.mjs
@@ -70,3 +74,23 @@ node tests/browser-check.mjs
 The optional browser check uses an installed Chrome/Edge (override with `BROWSER`) and an isolated Playwright driver, serves the staged site locally, exercises the real collected dashboard, and intercepts item-detail requests with fixtures to avoid repeated provider calls. It saves desktop/mobile screenshots under `.local/`. The collector and workflow unit tests need no npm dependencies.
 
 Sources: [AuctionHouse API and inference method](https://auctionhouse.tk.gg/data/), [GitHub scheduled workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule), [GitHub artifact downloads/retention](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts), [GitHub Actions usage/storage](https://docs.github.com/en/billing/concepts/product-billing/github-actions). See also the dated [research notes](docs/WoW_Forever_Research_2026-12-15.md).
+
+## Collected history and icon cache
+
+The expanded pipeline supersedes the earlier two-day state-copy layout:
+
+- Two alternating `ah-state-slot-0/1` artifacts hold the latest complete snapshot and compiled-history checkpoint. A slot is replaced each run; the other remains a recovery copy. Restore validates gzip, JSON, market identity and the paired history before accepting a checkpoint, and falls back to the older slot if needed.
+- `ah-assets-current` holds the item catalog and cached icons. Icons are downloaded once per unique approved Blizzard image URL, with a configurable per-run limit; subsequent collections reuse the local files. The artifact changes only when metadata/icons change or its retention needs renewal. Missing images keep their remote URL fallback.
+- Daily and hourly summaries come only from distinct market timestamps we actually collected. The checkpoint keeps up to two UTC days of hourly records plus daily summaries for older retained days. The public per-item file exposes the latest 24 hours at hourly resolution and older daily candles. Daily timestamps identify the actual last observed close, avoiding future information at midnight.
+- The public data files are `data/latest.json.gz` (explicit gzip, with raw JSON fallback), `data/catalog.json`, `data/history/<item-id>.json`, `data/simulation-history.json`, and local `data/icons/` assets. The simulation index selects up to 200 currently liquid items and identifies that selection limitation; it does not invent missing historical prices.
+- After a successful deployment, cleanup retains only the latest two Pages build artifacts and two state checkpoints. Hourly `ah-snapshot-*` increments keep their configured 7–30-day retention. This avoids retaining a full icon/history website build 24 times per day.
+
+`vendorCopper` is the recorded vendor sell value; `vendorBuyCopper` is a separate catalog vendor purchase value, which is not proof that an accessible NPC currently has stock. `salesPerDay` is estimated from recorded inferred hourly units and their actual coverage. Unknown hours remain unknown, and rolling 24-hour totals are never added across snapshots.
+
+For an initial icon bootstrap, run `python collector/collect.py --previous .local/output/state.json.gz --history .local/output/history-state.json.gz --max-icons 10000`. The CLI default is 500 new unique icons; the workflow permits up to 10,000 for its initial bootstrap, then reuses cached URL files on subsequent runs. The first live bootstrap cached about 4.72 MB of icon images. The latest expanded JSON was about 6.99 MB raw and 1.12 MB gzip, with a 505 KB compiled checkpoint after two real source observations. Metrics grow with coverage and are measured each run; they are not a promise that 30-day retention fits every free account.
+
+On Actions only, a run arriving up to 90 seconds before its next source-poll window waits briefly rather than skipping the entire hour. Manual runs earlier in the window reuse their retained state.
+
+## Upgrade validation
+
+Run `npm test`, the Python unittest suite above, `npm run test:browser`, and `npm run test:performance` after staging. The acceptance suite covers keyboard/deep-link item navigation, price coins, per-market numeric sorting, orders-versus-units filtering, spike rejection without rejecting legitimate expensive goods, mobile layouts, history charts, first-run failures, worker simulations, one-hour settlements, and saved-run persistence. Performance checks use the full real dataset; the detailed report and screenshots are written under ignored `.local/`.

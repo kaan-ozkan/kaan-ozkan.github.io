@@ -4,8 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Cem Manit / Ballin 3 / Arbitrage</title>
-  <link rel="stylesheet" href="assets/arbitrage.css" />
-  <script type="module" src="assets/arbitrage.js"></script>
+  <link rel="stylesheet" href="assets/arbitrage.css?v=20261215-workspace" />
   <style>
     :root {
       --bg-1: #09030f;
@@ -42,7 +41,7 @@
         radial-gradient(circle at 50% 25%, color-mix(in srgb, var(--accent-2) 24%, transparent), transparent 32rem),
         radial-gradient(circle at 20% 80%, color-mix(in srgb, var(--accent-3) 27%, transparent), transparent 28rem),
         linear-gradient(135deg, var(--bg-1), var(--bg-2) 55%, #07040b);
-      transition: background 450ms ease, color 450ms ease;
+      transition: color 150ms ease;
     }
 
     body[data-theme="cem"] {
@@ -77,15 +76,7 @@
 
     body::before,
     body::after {
-      content: "";
-      position: fixed;
-      inset: -20vmax;
-      pointer-events: none;
-      background:
-        conic-gradient(from 0deg, transparent, color-mix(in srgb, var(--accent) 12%, transparent), transparent, color-mix(in srgb, var(--accent-2) 15%, transparent), transparent);
-      animation: slowSpin 28s linear infinite;
-      filter: blur(3px);
-      transition: opacity 450ms ease;
+      content: none;
     }
 
     body::after {
@@ -117,7 +108,6 @@
       border-radius: 999px;
       background: rgba(0, 0, 0, 0.24);
       box-shadow: 0 0 44px color-mix(in srgb, var(--accent-3) 20%, transparent);
-      backdrop-filter: blur(14px);
     }
 
     .tab-button {
@@ -174,7 +164,6 @@
       box-shadow:
         0 0 84px var(--glow),
         inset 0 0 50px color-mix(in srgb, var(--accent) 7%, transparent);
-      backdrop-filter: blur(14px);
       overflow: hidden;
       transition: border-color 350ms ease, box-shadow 350ms ease, background 350ms ease;
     }
@@ -189,7 +178,6 @@
       border: 2px solid color-mix(in srgb, var(--accent-2) 10%, transparent);
       border-radius: 50%;
       z-index: -1;
-      animation: pulse 4s ease-in-out infinite;
       transition: border-color 350ms ease;
     }
 
@@ -200,7 +188,6 @@
 
     .panel {
       display: none;
-      animation: fadeUp 260ms ease both;
     }
 
     .panel.active {
@@ -464,57 +451,67 @@
         <p id="ballin-status" class="status">The party gathers soon.</p>
       </section>
       <section class="panel" id="panel-arbitrage" role="tabpanel" aria-labelledby="tab-arbitrage">
-        <div class="arb-topline"><span class="arb-kicker">WoW Forever · EU Normal</span><span id="arb-freshness" class="arb-pill">Waiting for data</span></div>
-        <div class="arb-intro">
-          <div><h2>Find your next trade.</h2><p>Compare the faction houses and Blackwater, with fees and demand in view.</p></div>
-          <button id="arb-export" class="arb-button" type="button" disabled>Export CSV <span aria-hidden="true">↗</span></button>
+        <div class="arb-sticky">
+          <header class="arb-toolbar">
+            <div class="arb-brand"><h2>Auction desk</h2><span>Forever · EU Normal</span></div>
+            <form id="arb-search-form" class="arb-search" role="search"><label class="sr-only" for="arb-search">Search items by name or ID</label><input id="arb-search" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="arb-search-results" autocomplete="off" placeholder="Search any item or paste its ID…" /><kbd aria-hidden="true">/</kbd><div id="arb-search-results" class="arb-search-results" role="listbox" hidden></div></form>
+            <span id="arb-freshness" class="arb-pill">Waiting for data</span>
+            <button id="arb-refresh" class="arb-button" type="button" title="Check the latest collected snapshot">Refresh</button>
+          </header>
+          <nav id="arb-workspace-tabs" class="arb-workspace-tabs" role="tablist" aria-label="Auction workspace">
+            <a id="arb-tab-opportunities" class="arb-subtab" role="tab" href="#arbitrage/opportunities" aria-controls="arb-view-opportunities">Opportunities</a>
+            <a id="arb-tab-market" class="arb-subtab" role="tab" href="#arbitrage/market" aria-controls="arb-view-market">All markets</a>
+            <a id="arb-tab-simulation" class="arb-subtab" role="tab" href="#arbitrage/simulation" aria-controls="arb-view-simulation">Simulation</a>
+            <span id="arb-item-tabs" class="arb-item-tabs"></span>
+          </nav>
         </div>
-        <div class="arb-stats" aria-label="Market overview">
-          <div><span id="arb-item-count">—</span><small>items tracked</small></div>
-          <div><span id="arb-auction-count">—</span><small>listings across 3 houses</small></div>
-          <div><span id="arb-match-count">—</span><small>matching opportunities</small></div>
-          <div><span id="arb-storage">—</span><small id="arb-storage-caption">retained hourly summaries</small></div>
-        </div>
-        <form class="arb-filters" id="arb-filters" aria-label="Opportunity filters">
-          <label class="arb-route">Trade route<select id="arb-route"><option value="alliance-neutral">Alliance → Blackwater</option><option value="horde-neutral">Horde → Blackwater</option><option value="neutral-alliance">Blackwater → Alliance</option><option value="neutral-horde">Blackwater → Horde</option></select></label>
-          <label class="arb-search">Search items<input id="arb-search" type="search" placeholder="Mooncloth, shirts, item ID…" /></label>
-          <label>Min. net (gold)<input id="arb-profit" type="number" min="0" step="0.1" value="0.1" /></label>
-          <label>Min. ROI (%)<input id="arb-roi" type="number" min="0" step="1" value="5" /></label>
-          <label>Min. est. units / day<input id="arb-volume" type="number" min="0" step="1" value="0" /></label>
-          <label class="arb-check"><input id="arb-quiet" type="checkbox" checked /> Hide zero / unknown demand</label>
-        </form>
-        <details class="arb-costs"><summary>Fees &amp; cost allowance</summary><div class="arb-cost-fields"><label>Destination cut (%)<input id="arb-fee" type="number" min="0" max="99" step="0.1" value="15" /></label><label>Extra cost per unit (gold)<input id="arb-cost" type="number" min="0" step="0.01" value="0" /></label><p>Include transfer costs and expected lost deposits in the allowance. A refunded deposit is not a sale cost.</p></div></details>
+        <div class="arb-summary"><span><strong id="arb-item-count">—</strong> items</span><span><strong id="arb-auction-count">—</strong> orders</span><span><strong id="arb-match-count">—</strong> matches</span><span id="arb-collected-summary"></span><button id="arb-export" class="arb-text-button" type="button" disabled>Export CSV ↗</button></div>
         <p id="arb-status" class="arb-message" role="status" aria-live="polite">Open this tab to load the latest collected data.</p>
-        <div class="arb-table-wrap" tabindex="0" aria-label="Scrollable opportunities table">
-          <table class="arb-table">
-            <thead><tr>
-              <th scope="col"><button type="button" data-sort="name">Item</button></th>
-              <th scope="col"><button type="button" data-sort="buyPrice">Buy / unit</button></th>
-              <th scope="col"><button type="button" data-sort="sellPrice">Est. sell / unit</button></th>
-              <th scope="col" aria-sort="descending"><button type="button" data-sort="profit">Est. net / unit ↓</button></th>
-              <th scope="col"><button type="button" data-sort="roi">ROI</button></th>
-              <th scope="col">Stock buy / sell</th>
-              <th scope="col"><button type="button" data-sort="volume">Est. units / 24h</button></th>
-              <th scope="col"><button type="button" data-sort="supplyDays">Days of supply</button></th>
-              <th scope="col">Confidence</th>
-            </tr></thead>
-            <tbody id="arb-rows"><tr><td colspan="9" class="arb-empty">Hourly market data will appear here.</td></tr></tbody>
-          </table>
+        <div id="arb-filter-area">
+          <form class="arb-filters" id="arb-filters" aria-label="Market filters">
+            <label>Route<select id="arb-route"><option value="alliance-neutral">Alliance → Blackwater</option><option value="horde-neutral">Horde → Blackwater</option><option value="neutral-alliance">Blackwater → Alliance</option><option value="neutral-horde">Blackwater → Horde</option></select></label>
+            <label>Min. net <span class="label-unit">gold / unit</span><input id="arb-profit" type="number" min="0" step="0.1" value="0.1" /></label>
+            <label>Min. ROI <span class="label-unit">%</span><input id="arb-roi" type="number" min="0" step="1" value="5" /></label>
+            <label>Buy orders ≥<input id="arb-buy-orders" type="number" min="0" step="1" value="3" /></label>
+            <label>Sell orders ≥<input id="arb-sell-orders" type="number" min="0" step="1" value="3" /></label>
+            <label>Est. units / day ≥<input id="arb-volume" type="number" min="0" step="1" value="1" /></label>
+            <label>Sort by<select id="arb-sort"><option value="score">Risk-adjusted score</option><option value="profit">Net margin / unit</option><option value="roi">ROI</option><option value="volume">Estimated units / day</option><option value="buyOrders">Buy-side orders</option><option value="sellOrders">Sell-side orders</option><option value="supplyDays">Days of supply</option><option value="name">Item name</option></select></label>
+          </form>
+          <div class="arb-filter-bottom"><div class="arb-presets" aria-label="Filter presets"><button type="button" data-preset="balanced" aria-pressed="true">Balanced</button><button type="button" data-preset="liquid" aria-pressed="false">Liquid markets</button><button type="button" data-preset="wide" aria-pressed="false">Wide scan</button></div><label class="arb-check"><input id="arb-hide-suspicious" type="checkbox" checked /> Hide inflated prices</label><label class="arb-check"><input id="arb-quiet" type="checkbox" checked /> Hide quiet / unknown demand</label><details class="arb-advanced"><summary>More filters &amp; costs</summary><div class="arb-advanced-grid"><label>Max. days of supply<input id="arb-max-supply" type="number" min="0" step="1" placeholder="Any" /></label><label>Minimum confidence<select id="arb-confidence"><option value="">Any</option><option value="Medium">Medium</option><option value="Higher">Higher</option></select></label><label>Destination cut (%)<input id="arb-fee" type="number" min="0" max="99" step="0.1" value="15" /></label><label>Other cost / unit (gold)<input id="arb-cost" type="number" min="0" step="0.01" value="0" /></label><label class="arb-check"><input id="arb-vendor-only" type="checkbox" /> Below vendor sell value</label><p>Order counts are auctions, not item quantities. Net margins include the selected cut and your cost allowance, before forfeited deposits. The simulation models deposit reservations and losses.</p></div></details></div>
         </div>
-        <div class="arb-pagination"><span id="arb-page-label"></span><div><button id="arb-prev" class="arb-button" type="button" disabled>Previous</button><button id="arb-next" class="arb-button" type="button" disabled>Next</button></div></div>
-        <div class="arb-notes"><p>Sales volumes are provider estimates from hourly snapshots. Cancellations and expiries are not confirmed sales. Missing data stays unknown.</p><p>Sell estimates use the lower of the current ask and a recent inferred trade price when available. Verify listings in game before buying.</p></div>
-        <footer class="arb-footer"><span id="arb-timestamps">No collection loaded.</span><a href="https://auctionhouse.tk.gg/data/" target="_blank" rel="noopener noreferrer">Market data: AuctionHouse ↗</a><span>Game data: Blizzard Entertainment. Unaffiliated fan tool.</span></footer>
+        <section id="arb-view-opportunities" class="arb-view" role="tabpanel" aria-labelledby="arb-tab-opportunities">
+          <div class="arb-table-wrap" tabindex="0" aria-label="Scrollable opportunities"><table class="arb-table"><thead><tr>
+            <th scope="col" class="arb-name-col"><button type="button" data-sort="name">Item</button></th>
+            <th scope="col"><button type="button" data-sort="buyPrice">Buy / unit</button></th><th scope="col"><button type="button" data-sort="sellPrice">Est. sell / unit</button></th><th scope="col"><button type="button" data-sort="profit">Net / unit</button></th><th scope="col"><button type="button" data-sort="roi">ROI</button></th><th scope="col"><button type="button" data-sort="buyOrders">Buy orders</button></th><th scope="col"><button type="button" data-sort="sellOrders">Sell orders</button></th><th scope="col"><button type="button" data-sort="volume">Est. units / day</button></th><th scope="col"><button type="button" data-sort="supplyDays">Supply days</button></th><th scope="col"><button type="button" data-sort="score">Score</button></th>
+          </tr></thead><tbody id="arb-rows"><tr><td colspan="10" class="arb-empty">Loading collected market data…</td></tr></tbody></table></div>
+        </section>
+        <section id="arb-view-market" class="arb-view" role="tabpanel" aria-labelledby="arb-tab-market" hidden>
+          <div class="arb-table-wrap" tabindex="0" aria-label="All three markets"><table class="arb-table arb-market-table"><thead><tr><th scope="col" rowspan="2" class="arb-name-col"><button type="button" data-market-sort="name">Item</button></th><th scope="colgroup" colspan="3" class="market-alliance">Alliance</th><th scope="colgroup" colspan="3" class="market-horde">Horde</th><th scope="colgroup" colspan="3" class="market-neutral">Blackwater</th><th scope="col" rowspan="2"><button type="button" data-market-sort="vendor">Vendor pays</button></th></tr><tr>
+            <th class="market-alliance"><button type="button" data-market-sort="alliance-price">Unit buyout</button></th><th class="market-alliance"><button type="button" data-market-sort="alliance-orders">Orders</button><button type="button" class="arb-secondary-sort" data-market-sort="alliance-stock" title="Sort by units listed">Units</button></th><th class="market-alliance"><button type="button" data-market-sort="alliance-sales">Est. / day</button></th>
+            <th class="market-horde"><button type="button" data-market-sort="horde-price">Unit buyout</button></th><th class="market-horde"><button type="button" data-market-sort="horde-orders">Orders</button><button type="button" class="arb-secondary-sort" data-market-sort="horde-stock" title="Sort by units listed">Units</button></th><th class="market-horde"><button type="button" data-market-sort="horde-sales">Est. / day</button></th>
+            <th class="market-neutral"><button type="button" data-market-sort="neutral-price">Unit buyout</button></th><th class="market-neutral"><button type="button" data-market-sort="neutral-orders">Orders</button><button type="button" class="arb-secondary-sort" data-market-sort="neutral-stock" title="Sort by units listed">Units</button></th><th class="market-neutral"><button type="button" data-market-sort="neutral-sales">Est. / day</button></th>
+          </tr></thead><tbody id="arb-market-rows"></tbody></table></div>
+        </section>
+        <div id="arb-pagination" class="arb-pagination"><span id="arb-page-label"></span><div><label>Rows<select id="arb-page-size"><option>25</option><option selected>50</option><option>100</option></select></label><button id="arb-prev" class="arb-button" type="button" disabled>Previous</button><button id="arb-next" class="arb-button" type="button" disabled>Next</button></div></div>
+        <section id="arb-view-item" class="arb-view" role="tabpanel" aria-label="Item details" hidden>
+          <div class="arb-item-heading"><div id="arb-item-identity"></div><button id="arb-copy-link" type="button" class="arb-button">Copy item link</button></div>
+          <div id="arb-item-markets" class="arb-item-markets"></div>
+          <div id="arb-item-vendor" class="arb-vendor-strip"></div>
+          <div class="arb-section-heading"><h3>Price history</h3><div class="arb-chart-controls"><label class="sr-only" for="arb-history-range">History range</label><select id="arb-history-range"><option value="24">24 hours</option><option value="168" selected>7 days</option><option value="720">30 days</option></select><label class="sr-only" for="arb-history-metric">Chart metric</label><select id="arb-history-metric"><option value="ask">Unit buyout</option><option value="vol24">Estimated units / day</option><option value="listed">Units listed</option><option value="listings">Orders listed</option></select><label class="arb-check"><input id="arb-provider-history" type="checkbox" checked /> Include provider history</label></div></div>
+          <p id="arb-item-history-status" class="arb-message" role="status"></p><div id="arb-item-chart" class="arb-chart"></div>
+          <div class="arb-item-bottom"><section><h3>Purchase depth</h3><div class="arb-inline-inputs"><label>Buy from<select id="arb-book-market"><option value="alliance">Alliance</option><option value="horde">Horde</option><option value="neutral">Blackwater</option></select></label><label>Units<input id="arb-quantity" type="number" min="1" max="100000" step="1" value="1" /></label></div><p id="arb-depth-result" class="arb-body-text"></p><a id="arb-source-link" target="_blank" rel="noopener noreferrer">View source order book ↗</a></section><section><h3>Market context</h3><ul id="arb-item-risk" class="arb-context-list"></ul><p class="arb-muted">History shows asks and inferred demand, not confirmed transactions. Price spikes remain visible for comparison.</p></section></div>
+        </section>
+        <section id="arb-view-simulation" class="arb-view" role="tabpanel" aria-labelledby="arb-tab-simulation" hidden>
+          <div class="arb-section-heading"><div><h3>Trading simulation</h3><p class="arb-muted">A conservative scenario using collected prices and estimated demand. No in-game actions are performed.</p></div></div>
+          <form id="sim-form" class="sim-form"><label>Starting capital (gold)<input id="sim-start-gold" type="number" min="0.0001" max="1000000" step="0.0001" value="100" required /></label><label>Duration (hours)<input id="sim-hours" type="number" min="1" max="168" step="1" value="24" required /></label><label>Trade route<select id="sim-route"><option value="alliance-neutral">Alliance → Blackwater</option><option value="horde-neutral">Horde → Blackwater</option><option value="neutral-alliance">Blackwater → Alliance</option><option value="neutral-horde">Blackwater → Horde</option></select></label><label>Share of est. demand (%)<input id="sim-market-share" type="number" min="0" max="25" step="0.1" value="5" /></label><label>Max. units per item<input id="sim-max-item" type="number" min="1" max="1000" step="1" value="10" /></label><label>Listing duration<select id="sim-duration"><option value="2">2 hours</option><option value="8">8 hours</option><option value="24">24 hours</option></select></label><label>Mail delay (hours)<input id="sim-wait-hours" type="number" min="1" max="24" step="1" value="1" /></label><label>Outcome mode<select id="sim-mode"><option value="expected">Expected value</option><option value="seeded">Seeded scenario</option></select></label><label>Price data<select id="sim-data-mode"><option value="auto">Replay history when possible</option><option value="snapshot">Current snapshot scenario</option><option value="replay">Collected history replay</option></select></label><label>Random seed<input id="sim-seed" type="number" min="1" step="1" value="42" /></label><label>Minimum buy orders<input id="sim-buy-orders" type="number" min="0" step="1" value="3" /></label><label>Minimum sell orders<input id="sim-sell-orders" type="number" min="0" step="1" value="3" /></label><div class="sim-actions"><button id="sim-run" class="arb-primary" type="submit" disabled>Run simulation</button><button id="sim-cancel" class="arb-button" type="button" hidden>Stop</button></div></form>
+          <p id="sim-data-note" class="arb-muted"></p><p id="sim-status" class="arb-message" role="status" aria-live="polite">Choose capital and a time horizon to begin.</p><div id="sim-results"></div>
+          <div class="arb-section-heading sim-history-heading"><h3>Saved runs &amp; operations</h3><div><label class="sr-only" for="sim-saved-runs">Saved simulation run</label><select id="sim-saved-runs"><option value="">Current run</option></select><button id="sim-export" type="button" class="arb-button" disabled>Export operations</button><button id="sim-delete" type="button" class="arb-text-button" disabled>Delete run</button></div></div>
+          <div id="sim-ledger" class="sim-ledger" tabindex="0" aria-label="Scrollable simulation operations"><p class="arb-muted">Operations appear here after a run, including purchases, deposits, estimated sales, mail settlements, and expiries.</p></div>
+        </section>
+        <footer class="arb-footer"><span id="arb-timestamps">No collection loaded.</span><span>Sales figures are estimates; orders and quantities are different.</span><a href="https://auctionhouse.tk.gg/data/" target="_blank" rel="noopener noreferrer">Market data: AuctionHouse ↗</a><span>Game data: Blizzard Entertainment · Unaffiliated fan tool</span><small id="arb-storage"></small></footer>
       </section>
     </main>
   </div>
-  <dialog id="arb-detail" class="arb-dialog" aria-labelledby="arb-detail-title">
-    <div class="arb-detail-header"><div><span class="arb-kicker">Trade details</span><h2 id="arb-detail-title">Item</h2></div><button id="arb-detail-close" class="arb-button" type="button" aria-label="Close item details">Close ×</button></div>
-    <p id="arb-detail-status" class="arb-message" role="status"></p>
-    <div id="arb-chart" class="arb-chart" aria-label="Seven day price history"></div>
-    <div class="arb-depth"><label>Units to buy<input id="arb-quantity" type="number" min="1" max="100000" step="1" value="1" /></label><p id="arb-depth-result"></p></div>
-    <p class="arb-detail-note">Books contain aggregated price levels, not individual auction IDs or expiry times. Only the returned depth can support the purchase estimate.</p>
-    <a id="arb-source-link" target="_blank" rel="noopener noreferrer">View item at the data source ↗</a>
-  </dialog>
 
   <script>
     const cemTarget = new Date('2026-12-26T15:58:04+01:00');
@@ -524,6 +521,7 @@
     const card = document.getElementById('card');
     const buttons = document.querySelectorAll('.tab-button');
     const panels = document.querySelectorAll('.panel');
+    let arbitrageBoot;
 
     const cem = {
       months: document.getElementById('cem-months'),
@@ -661,6 +659,14 @@
         history.replaceState(null, '', tabName === 'ballin' ? '#ballin3' : `#${tabName}`);
       }
       document.dispatchEvent(new CustomEvent('tabchange', { detail: { tab: tabName } }));
+      updateAllTimers();
+      if (tabName === 'arbitrage' && !arbitrageBoot) {
+        arbitrageBoot = import('./assets/arbitrage.js?v=20261215-workspace').catch((error) => {
+          document.getElementById('arb-status').textContent = 'Unable to load the auction workspace. Refresh the page to retry.';
+          console.error(error);
+          arbitrageBoot = null;
+        });
+      }
     }
 
     buttons.forEach((button) => {
@@ -679,14 +685,16 @@
 
     function bootFromHash() {
       const hash = window.location.hash.toLowerCase();
-      setTab(hash === '#arbitrage' ? 'arbitrage' : hash.includes('ballin') ? 'ballin' : 'cem', false);
+      setTab(hash.startsWith('#arbitrage') ? 'arbitrage' : hash.includes('ballin') ? 'ballin' : 'cem', false);
     }
     window.addEventListener('hashchange', bootFromHash);
 
     function updateAllTimers() {
-      updateCemTimer();
-      updateBallinTimer();
+      if (document.hidden) return;
+      if (body.dataset.theme === 'cem') updateCemTimer();
+      if (body.dataset.theme === 'ballin') updateBallinTimer();
     }
+    document.addEventListener('visibilitychange', updateAllTimers);
 
     bootFromHash();
     updateAllTimers();

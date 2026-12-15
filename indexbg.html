@@ -34,14 +34,7 @@
 
     body::before,
     body::after {
-      content: "";
-      position: fixed;
-      inset: -20vmax;
-      pointer-events: none;
-      background:
-        conic-gradient(from 0deg, transparent, rgba(243, 201, 105, 0.10), transparent, rgba(182, 34, 50, 0.12), transparent);
-      animation: slowSpin 28s linear infinite;
-      filter: blur(3px);
+      content: none;
     }
 
     body::after {
@@ -66,7 +59,6 @@
       box-shadow:
         0 0 80px rgba(182, 34, 50, 0.28),
         inset 0 0 50px rgba(243, 201, 105, 0.05);
-      backdrop-filter: blur(14px);
     }
 
     .eyebrow {
@@ -147,7 +139,6 @@
       border: 2px solid rgba(243, 201, 105, 0.08);
       border-radius: 50%;
       z-index: 0;
-      animation: pulse 4s ease-in-out infinite;
     }
 
     @keyframes pulse {
@@ -156,7 +147,7 @@
     }
 
     .done h1 {
-      animation: glow 1.2s ease-in-out infinite alternate;
+      color: var(--gold);
     }
 
     @keyframes glow {

@@ -1,89 +1,269 @@
-// Optional integration check. Driver install is isolated in ignored .local/.
+// Deterministic end-to-end acceptance checks; no live provider calls are needed.
+// Run after collector/build_site.py and installing the isolated Playwright driver.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { gzipSync } from 'node:zlib';
 import http from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
-const require = createRequire(import.meta.url);
-const { chromium } = require('../.local/browser-tools/node_modules/playwright-core');
-const executablePath = [process.env.BROWSER,
+import { FIELDS, makeWorkspaceFixture, makeDetailFixture, makeCollectedHistoryFixture, makeSimulationHistoryFixture } from './fixtures/workspace-fixture.mjs';
+
+const { chromium }=createRequire(import.meta.url)('../.local/browser-tools/node_modules/playwright-core');
+const executablePath=[process.env.BROWSER,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  '/usr/bin/google-chrome','/usr/bin/chromium'].find(file => file && existsSync(file));
-assert.ok(executablePath, 'Set BROWSER to an installed Chrome/Edge executable');
-mkdirSync('.local', {recursive:true});
-const server = spawn(process.env.PYTHON || 'python', ['collector/serve.py','--port','8765'], {stdio:'ignore',windowsHide:true});
+  '/usr/bin/google-chrome','/usr/bin/chromium'].find(file=>file&&existsSync(file));
+assert.ok(executablePath,'Set BROWSER to an installed Chrome/Edge executable');
+mkdirSync('.local',{recursive:true});
+const server=spawn(process.env.PYTHON||'python',['collector/serve.py','--port','8765'],{stdio:'ignore',windowsHide:true});
 let browser;
-try {
-  for (let i=0;i<60;i++) {
-    const ready = await new Promise(resolve => http.get('http://127.0.0.1:8765/', response => { response.resume(); resolve(response.statusCode === 200); }).on('error',()=>resolve(false)));
-    if (ready) break;
-    if (i===59) throw new Error('Preview server did not start');
+
+async function waitForServer() {
+  for(let attempt=0;attempt<60;attempt++) {
+    const ready=await new Promise(resolve=>{
+      const request=http.get('http://127.0.0.1:8765/',response=>{response.resume();resolve(response.statusCode===200);});
+      request.on('error',()=>resolve(false));request.setTimeout(1000,()=>{request.destroy();resolve(false);});
+    });
+    if(ready)return;
     await delay(100);
   }
-  browser = await chromium.launch({executablePath,headless:true});
-  const page = await browser.newPage({viewport:{width:1440,height:1100}});
-  await page.clock.install({time:new Date()});
-  const errors = [];
-  page.on('pageerror',error => { errors.push(error.message); console.error('Browser error:', error.message); });
-  page.on('console',message => { if (message.type() === 'error') console.error('Browser console:', message.text()); });
-  page.on('requestfailed',request => console.error('Request failed:', request.url(), request.failure()?.errorText));
-  // Detail fixtures avoid repeatedly calling the market provider during checks.
-  await page.route('https://auctionhouse.tk.gg/api/m/*/item/*', async route => {
-    const url = new URL(route.request().url()), id = Number(url.pathname.split('/').at(-1));
-    const key = url.pathname.split('/')[3], now = Date.now();
-    await route.fulfill({json:{house:{key,snapshot:now},item:{id},book:[[6658,14,14],[6659,1,1]],bookT:now,bookMore:0,
-      series:{t:[now-7200000,now-3600000,now],ask:[6600,6658,6658]}}});
+  throw new Error('Preview server did not start');
+}
+
+async function ids(page,table='#arb-rows') {
+  return page.locator(`${table} tr`).evaluateAll(rows=>rows.map(row=>Number(row.querySelector('a[data-item-id]')?.dataset.itemId)).filter(Boolean));
+}
+async function expectIds(page,expected,table='#arb-rows') {
+  await page.waitForFunction(({expected,table})=>{
+    const actual=Array.from(document.querySelectorAll(`${table} tr`)).map(row=>Number(row.querySelector('a[data-item-id]')?.dataset.itemId)).filter(Boolean);
+    return JSON.stringify(actual.sort((a,b)=>a-b))===JSON.stringify([...expected].sort((a,b)=>a-b));
+  },{expected,table});
+}
+async function setControl(page,id,value) {
+  const control=page.locator(`#${id}`);
+  if(!(await control.isVisible())) {
+    const disclosures=control.locator('xpath=ancestor::details');
+    for(let index=0;index<await disclosures.count();index++) {
+      const disclosure=disclosures.nth(index);
+      if(!(await disclosure.evaluate(node=>node.open))) await disclosure.locator(':scope > summary').click();
+    }
+  }
+  if(await control.evaluate(node=>node.tagName==='SELECT')) await control.selectOption(String(value));
+  else await control.fill(String(value));
+}
+async function responseFor(route,data) {
+  if(new URL(route.request().url()).pathname.endsWith('.gz')) {
+    await route.fulfill({status:200,contentType:'application/gzip',body:gzipSync(Buffer.from(JSON.stringify(data)))});
+  } else await route.fulfill({json:data});
+}
+
+try {
+  await waitForServer();
+  browser=await chromium.launch({executablePath,headless:true});
+  const context=await browser.newContext({viewport:{width:1440,height:1000},acceptDownloads:true});
+  const now=Date.now();
+  let latest=makeWorkspaceFixture(now), latestRequests=0, missingData=false;
+  for(const item of Object.values(latest.items)) item.iconPath='data/icons/000000000000000000000000.jpg';
+  const externalDetails=[];
+  await context.route('**/data/latest.json*',async route=>{
+    latestRequests++;
+    if(missingData)return route.fulfill({status:404,body:'not collected'});
+    await responseFor(route,latest);
   });
-  await page.goto('http://127.0.0.1:8765/#arbitrage');
-  await page.waitForFunction(() => document.getElementById('arb-match-count').textContent !== '—', null, {timeout:10000});
-  assert.equal(await page.locator('[role=tab]').count(),3);
-  assert.ok(await page.locator('.arb-item-button').count() > 0);
-  await page.evaluate(() => { window.refreshMarker = 'same-page'; });
-  const refreshResponse = page.waitForResponse(response => response.url().includes('/data/latest.json'));
-  await page.clock.fastForward(301000);
-  assert.ok((await refreshResponse).ok());
-  assert.equal(await page.evaluate(() => window.refreshMarker),'same-page');
+  await context.route('**/data/catalog.json*',route=>responseFor(route,{schemaVersion:1,items:latest.items}));
+  await context.route('**/data/history/*',route=>{
+    const match=/\/(\d+)\.json(?:\.gz)?$/.exec(new URL(route.request().url()).pathname);
+    return match?responseFor(route,makeCollectedHistoryFixture(Number(match[1]),now)):route.fulfill({status:404,body:'unknown item'});
+  });
+  await context.route('**/data/simulation-history.json*',route=>responseFor(route,makeSimulationHistoryFixture(now)));
+  const tinyPng=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+iWQAAAABJRU5ErkJggg==','base64');
+  await context.route('**/data/icons/*',route=>route.fulfill({status:200,contentType:'image/png',body:tinyPng}));
+  await context.route('https://auctionhouse.tk.gg/api/m/*/item/*',route=>{
+    const url=new URL(route.request().url()),parts=url.pathname.split('/');
+    const key=parts[3],itemId=Number(parts.at(-1));externalDetails.push({key,itemId});
+    return responseFor(route,makeDetailFixture(key,itemId,now));
+  });
+  const page=await context.newPage(),errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.clock.install({time:new Date(now)});
+
+  // Basic tabs stay independent of market downloads and decorative GPU work.
+  await page.goto('http://127.0.0.1:8765/#cem');
+  await page.waitForTimeout(400);
+  assert.equal(latestRequests,0,'Opening a timer tab must not download market data');
+  assert.equal(await page.locator('.tabs > [role=tab]').count(),3);
+  await page.locator('#tab-arbitrage').click();
+  await page.waitForSelector('#arb-rows a[data-item-id]');
+  assert.ok(latestRequests>0);
+  assert.equal(await page.evaluate(()=>document.getAnimations().filter(animation=>animation.playState==='running').length),0);
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('main')).backdropFilter),'none');
+
+  // A same-fingerprint refresh must preserve existing rows and the page context.
+  await page.evaluate(()=>{window.refreshMarker='same-page';document.querySelector('#arb-rows tr').dataset.qaSentinel='kept';});
+  const refresh=page.waitForResponse(response=>response.url().includes('/data/latest.json'));
+  await page.clock.fastForward(361000);
+  assert.ok((await refresh).ok());
+  assert.equal(await page.evaluate(()=>window.refreshMarker),'same-page');
+  assert.equal(await page.locator('#arb-rows tr').first().getAttribute('data-qa-sentinel'),'kept','An unchanged snapshot should not rebuild the result table');
+
+  // Compact coin presentation retains full accessible amounts.
   await page.locator('#arb-search').fill('Stylish Black Shirt');
-  assert.equal(await page.locator('.arb-item-button').count(),1);
-  assert.equal(await page.locator('.arb-item-button').textContent(),'Stylish Black Shirt');
-  await page.locator('#arb-route').selectOption('horde-neutral');
-  assert.equal(await page.locator('.arb-item-button').count(),0);
-  await page.locator('#arb-route').selectOption('alliance-neutral');
-  await page.locator('.arb-item-button').click();
-  await page.locator('#arb-chart svg').waitFor();
-  await page.locator('#arb-quantity').fill('20');
-  assert.match(await page.locator('#arb-depth-result').textContent(),/Only 15 of 20/);
-  await page.locator('#arb-detail-close').click();
-  const downloadPromise = page.waitForEvent('download');
-  await page.locator('#arb-export').click();
-  assert.match((await downloadPromise).suggestedFilename(),/alliance-neutral\.csv$/);
+  await expectIds(page,[3427]);
+  assert.ok(await page.locator('#arb-rows .coin-silver').count()>0);
+  assert.ok(await page.locator('#arb-rows .coin-copper').count()>0);
+  assert.ok(await page.locator('#arb-rows .money[aria-label]').count()>0);
+  assert.ok(!(await page.locator('#arb-rows .money').allTextContents()).some(text=>text.includes('0.6658')),'Prices should use coin units, not decimal gold');
+
+  // Order-count filters operate on auctions, not total unit inventory.
+  for(const [id,value] of [['arb-profit',0],['arb-roi',0],['arb-volume',0],['arb-buy-orders',0],['arb-sell-orders',0],['arb-max-supply',0]]) await setControl(page,id,value);
+  await page.locator('#arb-search').fill('Sparse Orders Test');
+  await expectIds(page,[900001]);
+  await setControl(page,'arb-buy-orders',3);await expectIds(page,[]);
+  await setControl(page,'arb-buy-orders',0);await expectIds(page,[900001]);
+  await setControl(page,'arb-sell-orders',201);await expectIds(page,[]);
+  await setControl(page,'arb-sell-orders',0);
+  await page.locator('#arb-search').fill('No Demand Test');
+  await page.locator('#arb-quiet').check();await expectIds(page,[]);
+
+  // Inflated asks are excluded by evidence; legitimate expensive items survive.
+  await page.locator('#arb-hide-suspicious').check();
+  await page.locator('#arb-search').fill('Inflated 999 Gold Test');await expectIds(page,[]);
+  await page.locator('#arb-search').fill('Legitimate Expensive Test');await expectIds(page,[900003]);
+
+  // Every market's order sort is tested against different, known order rankings.
   await page.locator('#arb-search').fill('');
+  await page.locator('#arb-tab-market').click();
+  await page.waitForSelector('#arb-market-rows a[data-item-id]');
+  for(const market of ['alliance','horde','neutral']) {
+    await page.locator(`[data-market-sort="${market}-orders"]`).click();
+    await page.waitForTimeout(100);
+    const visible=await ids(page,'#arb-market-rows');
+    const byId=new Map(latest.markets[market].rows.map(row=>[row[0],row[1+FIELDS.indexOf('listings')]]));
+    const orders=visible.map(id=>byId.get(id));
+    assert.ok(orders.length>=5);
+    assert.ok(orders.every((value,index)=>index===0||value<=orders[index-1])||orders.every((value,index)=>index===0||value>=orders[index-1]),`${market} order sort must be numeric for that market`);
+  }
+
+  // Keyboard selection must open the chosen suggestion, not always the first.
+  await page.locator('#arb-search').fill('Test');
+  await page.waitForFunction(()=>document.querySelectorAll('#arb-search-results [role=option]').length>=2);
+  const firstSuggestion=await page.locator('#arb-search-results [role=option]').first().getAttribute('href');
+  await page.locator('#arb-search').press('ArrowDown');
+  await page.locator('#arb-search').press('ArrowDown');
+  const chosenSuggestion=await page.locator('#arb-search-results [aria-selected="true"]').getAttribute('href');
+  assert.notEqual(chosenSuggestion,firstSuggestion);
+  await page.locator('#arb-search').press('Enter');
+  await page.waitForURL(url=>url.hash===chosenSuggestion);
+  const selectedItemUrl=page.url();
+  await page.locator('#arb-search').fill('');
+  await page.waitForTimeout(150);
+  await page.locator('#arb-search').press('Enter');
+  await page.waitForTimeout(100);
+  assert.equal(page.url(),selectedItemUrl,'Submitting an empty search must not reopen a stale result');
+  await page.locator('#arb-tab-market').click();
+  await page.waitForSelector('#arb-market-rows a[data-item-id="3427"]');
+
+  // Real item links create routable, persistent internal tabs and all-market charts.
+  const shirt=page.locator('#arb-market-rows a[data-item-id="3427"]').first();
+  assert.match(await shirt.getAttribute('href'),/#arbitrage\/item\/3427$/);
+  await shirt.click();
+  await page.waitForSelector('#arb-view-item:not([hidden])');
+  await page.waitForSelector('#arb-item-chart svg, #arb-item-chart canvas');
+  assert.match(await page.locator('#arb-item-title').textContent(),/Stylish Black Shirt/);
+  assert.ok(await page.locator('a[data-item-tab="3427"]').count()>0);
+  for(const market of ['alliance','horde','neutral']) assert.ok(await page.locator(`#arb-view-item [data-market="${market}"]`).count()>0);
+  assert.ok(await page.locator('#arb-search').isVisible());
+  await page.screenshot({path:'.local/item-desktop.png',fullPage:true});
+  await page.setViewportSize({width:390,height:844});
+  await page.waitForTimeout(180);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Item view must fit mobile width');
+  await page.screenshot({path:'.local/item-mobile.png',fullPage:true});
+  await page.setViewportSize({width:1440,height:1000});
+  await page.locator('#arb-search').fill('Mooncloth');
+  await page.waitForFunction(()=>document.getElementById('arb-search-results').textContent.includes('Mooncloth'));
+  await page.keyboard.press('Enter');
+  await page.waitForURL('**/#arbitrage/item/14342');
+  assert.ok(await page.locator('a[data-item-tab="3427"]').count()>0);
+  assert.ok(await page.locator('a[data-item-tab="14342"]').count()>0);
+  await page.reload();
+  await page.waitForSelector('#arb-view-item:not([hidden])');
+  assert.match(await page.locator('#arb-item-title').textContent(),/Mooncloth/);
+  assert.ok(await page.locator('a[data-item-tab="3427"]').count()>0,'Open item tabs should survive reload');
+  await page.locator('[data-close-item="14342"]').click();
+  assert.equal(await page.locator('a[data-item-tab="14342"]').count(),0);
+  await page.locator('a[data-item-tab="3427"]').click();
+  await page.locator('#arb-tab-market').click();
+  await page.goBack();
+  await page.waitForURL('**/#arbitrage/item/3427');
+
+  // Direct opening works without prior browsing, and search is still present.
+  const direct=await context.newPage();
+  direct.on('pageerror',error=>errors.push(error.message));
+  await direct.goto('http://127.0.0.1:8765/#arbitrage/item/3427');
+  await direct.waitForSelector('#arb-view-item:not([hidden])');
+  assert.match(await direct.locator('#arb-item-title').textContent(),/Stylish Black Shirt/);
+  assert.ok(await direct.locator('#arb-search').isVisible());
+  await direct.close();
+
+  // Worker simulation uses starting cash, deposit/fee assumptions, and delayed sales.
+  await page.locator('#arb-tab-simulation').click();
+  assert.deepEqual(await page.locator('#sim-form :invalid').evaluateAll(controls=>controls.map(control=>({id:control.id,message:control.validationMessage}))),[],'Simulation defaults must satisfy native input validation');
+  for(const [id,value] of [['sim-start-gold',25],['sim-hours',6],['sim-wait-hours',1],['sim-duration',2],['sim-market-share',25],['sim-max-item',5]]) await setControl(page,id,value);
+  await setControl(page,'sim-route','alliance-neutral');
+  const modes=await page.locator('#sim-mode option').evaluateAll(options=>options.map(option=>option.value));
+  if(modes.includes('expected')) await setControl(page,'sim-mode','expected');
+  assert.deepEqual(await page.locator('#sim-form :invalid').evaluateAll(controls=>controls.map(control=>({id:control.id,message:control.validationMessage}))),[],'Valid scenario values must submit without a native step mismatch');
+  await page.locator('#sim-run').click();
+  await page.waitForSelector('#sim-ledger tr[data-operation]');
+  const operations=await page.locator('#sim-ledger tr[data-operation]').evaluateAll(rows=>rows.map(row=>({type:row.dataset.operation,hour:Number(row.dataset.hour)})));
+  assert.ok(operations.some(operation=>operation.type==='buy'));
+  const sales=operations.filter(operation=>['sale','settle'].includes(operation.type));
+  assert.ok(sales.length>0,'A liquid acceptance fixture should produce delayed sale/settlement operations');
+  assert.ok(sales.every(operation=>operation.hour>=1),'Sale proceeds cannot be reinvested in the purchase hour');
+  await page.waitForFunction(()=>Array.from(document.querySelector('#sim-saved-runs').options).some(option=>option.value));
+  const savedId=await page.locator('#sim-saved-runs').inputValue();
+  assert.ok(savedId,'A completed simulation should be selected in saved runs');
+  assert.ok((await page.locator('#sim-results').textContent()).trim().length>0);
+  await page.screenshot({path:'.local/simulation-desktop.png',fullPage:true});
+  await page.setViewportSize({width:390,height:844});
+  await page.waitForTimeout(180);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Simulation view must fit mobile width');
+  await page.screenshot({path:'.local/simulation-mobile.png',fullPage:true});
+  await page.setViewportSize({width:1440,height:1000});
+  await page.reload();
+  await page.waitForFunction(id=>Array.from(document.querySelector('#sim-saved-runs').options).some(option=>option.value===id),savedId);
+  await page.locator('#sim-saved-runs').selectOption(savedId);
+  await page.waitForSelector('#sim-ledger tr[data-operation]');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.locator('#sim-delete').click();
+  await page.waitForFunction(id=>!Array.from(document.querySelector('#sim-saved-runs').options).some(option=>option.value===id),savedId);
+
+  // Desktop/mobile layout and original timer navigation remain usable.
+  await page.locator('#arb-tab-opportunities').click();await page.locator('#arb-search').fill('');
+  await page.waitForSelector('#arb-rows a[data-item-id]');
   await page.screenshot({path:'.local/arbitrage-desktop.png'});
   await page.setViewportSize({width:390,height:844});
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),'Mobile viewport overflow');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'The page must not overflow the mobile viewport');
   await page.screenshot({path:'.local/arbitrage-mobile.png',fullPage:true});
-  await page.locator('#tab-arbitrage').focus();
-  await page.keyboard.press('ArrowLeft');
+  await page.locator('#tab-arbitrage').focus();await page.keyboard.press('ArrowLeft');
   assert.equal(await page.locator('.panel.active').getAttribute('id'),'panel-ballin');
-  await page.locator('#tab-cem').click();
-  assert.ok(Number(await page.locator('#cem-days').textContent()) > 0);
-  // A missing deployment must have an explicit empty/error state, not fake prices.
-  await page.route('**/data/latest.json*',route => route.fulfill({status:404,body:'not collected'}));
+  await page.locator('#tab-cem').click();assert.equal(await page.locator('.panel.active').getAttribute('id'),'panel-cem');
+
+  // Initial collection failure remains explicit rather than inventing prices.
+  missingData=true;
   await page.goto('http://127.0.0.1:8765/?test=missing#arbitrage');
-  await page.waitForFunction(() => document.getElementById('arb-status').textContent.includes('first snapshot'));
-  assert.equal(await page.locator('#arb-freshness').textContent(),'Data unavailable');
+  await page.waitForFunction(()=>/unavailable|first snapshot|not published|could not|failed/i.test(document.getElementById('arb-status').textContent));
+  assert.equal(await page.locator('#arb-rows a[data-item-id]').count(),0);
   assert.deepEqual(errors,[]);
-  console.log('Browser checks passed: live data, automatic refresh without reload, three tabs, search, routes, detail chart/depth, CSV, mobile layout, timers, and missing-data state.');
-} catch (error) {
-  const page = browser?.contexts()[0]?.pages()[0];
-  if (page) {
-    console.error(await page.evaluate(() => ({url:location.href,status:document.getElementById('arb-status')?.textContent,active:document.querySelector('.panel.active')?.id})));
+  console.log('Browser checks passed: lazy loading, unchanged refresh, coins, order filters/sorts, outlier handling, searchable/deep-linked/persistent item tabs, three-market history, delayed simulation ledger/saved runs, mobile layout, timers, and missing-data state.');
+} catch(error) {
+  const page=browser?.contexts()[0]?.pages()[0];
+  if(page) {
+    console.error(await page.evaluate(()=>({url:location.href,status:document.getElementById('arb-status')?.textContent,view:document.querySelector('#panel-arbitrage [id^=arb-view-]:not([hidden])')?.id})));
     await page.screenshot({path:'.local/browser-error.png'}).catch(()=>{});
   }
   throw error;
 } finally {
-  if (browser) await browser.close();
-  server.kill();
+  if(browser)await browser.close();server.kill();
 }

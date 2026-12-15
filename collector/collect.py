@@ -18,6 +18,13 @@ import time
 import urllib.error
 import urllib.request
 
+if __package__ in (None, ""):
+    from catalog import cache_catalog, icon_url
+    from history import enrich_statistics, publish_history, update_history, validate_history
+else:
+    from .catalog import cache_catalog, icon_url
+    from .history import enrich_statistics, publish_history, update_history, validate_history
+
 BASE = "https://auctionhouse.tk.gg"
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = [
@@ -39,6 +46,10 @@ def iso(date):
 def number(value):
     # bool is an int subclass, but not a valid market number.
     return value if type(value) in (int, float) and math.isfinite(value) and value >= 0 else None
+
+
+def text(value, fallback=None):
+    return value if isinstance(value, str) and 0 < len(value) <= 300 else fallback
 
 
 def validate_config(config):
@@ -107,9 +118,11 @@ def normalize_market(payload, spec, now_ms):
         stats["soldHour"] = number(hourly[-1]) if isinstance(hourly, list) and hourly else None
         rows[item_id] = [item_id] + [stats.get(name) for name in FIELDS]
         catalog[str(item_id)] = {
-            "name": item.get("name") or f"Item #{item_id}",
-            "category": item.get("cls") or "Other", "quality": item.get("q"),
+            "name": text(item.get("name"), f"Item #{item_id}"),
+            "category": text(item.get("cls"), "Other"), "quality": text(item.get("q")),
             "nonCommodity": bool(item.get("nc")), "vendorCopper": number(item.get("sell")),
+            "vendorBuyCopper": number(item.get("buy")), "icon": icon_url(item.get("icon")),
+            "subcategory": text(item.get("sub")), "itemLevel": number(item.get("lvl")), "lastSeen": stamp,
         }
     if not rows:
         raise ValueError(f"Empty market overview for {spec['key']}")
@@ -153,9 +166,12 @@ def repair_known_items(markets, catalog, item_ids, fetcher, warnings):
             if detail.get("item", {}).get("id") != item_id:
                 raise ValueError("Detail item identity mismatch")
             catalog.setdefault(str(item_id), {
-                "name": detail["item"].get("name") or f"Item #{item_id}",
-                "category": detail["item"].get("cls") or "Other", "quality": detail["item"].get("q"),
+                "name": text(detail["item"].get("name"), f"Item #{item_id}"),
+                "category": text(detail["item"].get("cls"), "Other"), "quality": text(detail["item"].get("q")),
                 "nonCommodity": True, "vendorCopper": number(detail["item"].get("sell")),
+                "vendorBuyCopper": number(detail["item"].get("buy")),
+                "icon": icon_url(detail["item"].get("icon")), "subcategory": text(detail["item"].get("sub")),
+                "itemLevel": number(detail["item"].get("lvl")), "lastSeen": detail.get("bookT"),
             })
             for name in missing:
                 market = markets[name]
@@ -202,7 +218,8 @@ def apply_deltas(markets, previous):
 def collect(config, previous=None, fetcher=fetch_json, now=None):
     now = now or utc_now()
     now_ms = int(now.timestamp() * 1000)
-    warnings, markets, catalog = [], {}, {}
+    warnings, markets = [], {}
+    catalog = {item_id: dict(item) for item_id, item in (previous or {}).get("items", {}).items()}
     if previous and previous.get("schemaVersion") == 1 and previous.get("fields") == FIELDS and previous.get("items"):
         last_fetch = datetime.fromisoformat(previous["fetchedAt"].replace("Z", "+00:00"))
         if 0 <= (now - last_fetch).total_seconds() < config.get("minimum_poll_minutes", 60) * 60:
@@ -221,14 +238,19 @@ def collect(config, previous=None, fetcher=fetch_json, now=None):
             if not old or now_ms - old["snapshot"] > config["retention_days"] * 86_400_000:
                 raise RuntimeError(f"Cannot collect {name}, with no retained fallback: {error}")
             markets[name] = {**old, "rows": [row[:] for row in old["rows"]]}
-            catalog.update(previous.get("items", {}))
+            # Start with the retained catalog; failed houses must not overwrite
+            # metadata newly read from another house in this same run.
             warnings.append(f"{old['label']}: collection failed; showing retained source data ({type(error).__name__}).")
         else:
             market, items = normalized
             if old and market["snapshot"] < old["snapshot"]:
                 raise ValueError(f"Source timestamp went backwards for {name}")
             markets[name] = market
-            catalog.update(items)
+            for item_id, item in items.items():
+                old_item = catalog.get(item_id, {})
+                if item.get("icon") is None and old_item.get("icon"):
+                    item["icon"] = old_item["icon"]
+                catalog[item_id] = item
     repair_known_items(markets, catalog, config.get("coverage_check_items", []), fetcher, warnings)
     # Never carry an earlier run's deltas forward when a source hasn't changed.
     for market in markets.values():
@@ -241,7 +263,10 @@ def collect(config, previous=None, fetcher=fetch_json, now=None):
             warnings.append(f"{market['label']}: source snapshot is over {config['stale_after_hours']} hours old.")
         market["rows"].sort(key=lambda row: row[0])
     used = {str(row[0]) for market in markets.values() for row in market["rows"]}
-    catalog = {key: value for key, value in catalog.items() if key in used}
+    previous_stamp = max((m.get("snapshot", 0) for m in (previous or {}).get("markets", {}).values()), default=0)
+    cutoff = now_ms - config["retention_days"] * 86_400_000
+    catalog = {key: value for key, value in catalog.items()
+               if key in used or (number(value.get("lastSeen")) or previous_stamp) >= cutoff}
     fingerprint = hashlib.sha256(json.dumps({name: market["snapshot"] for name, market in sorted(markets.items())}).encode()).hexdigest()[:16]
     snapshot = {
         "schemaVersion": 1, "region": "EU", "ruleset": "Normal", "fetchedAt": iso(now),
@@ -255,12 +280,22 @@ def collect(config, previous=None, fetcher=fetch_json, now=None):
     return snapshot, changed
 
 
-def write_outputs(snapshot, changed, output, now=None):
+def write_outputs(snapshot, changed, output, now=None, history_state=None, assets=None, max_icons=500):
     output.mkdir(parents=True, exist_ok=True)
+    moment = now or utc_now()
+    now_ms = int(moment.timestamp() * 1000)
+    history_state = update_history(snapshot, history_state, now_ms=now_ms)
+    enrich_statistics(snapshot, history_state)
+    asset_stats = cache_catalog(snapshot, assets or output.parent / "assets", max_icons=max_icons)
+    publish_stats = publish_history(snapshot, history_state, output, now_ms=now_ms)
+    (output / "history-state.json.gz").write_bytes(gzip.compress(
+        json.dumps(history_state, separators=(",", ":"), allow_nan=False).encode(), compresslevel=9, mtime=0))
     raw = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
     state = gzip.compress(raw, compresslevel=9, mtime=0)
     (output / "state.json.gz").write_bytes(state)
     history = {key: value for key, value in snapshot.items() if key not in ("items", "storage")}
+    history["markets"] = {name: {key: value for key, value in market.items() if key != "historyStats"}
+                          for name, market in snapshot["markets"].items()}
     history["distinctItems"] = len(snapshot["items"])
     packed = gzip.compress(json.dumps(history, separators=(",", ":"), allow_nan=False).encode(), compresslevel=9, mtime=0)
     (output / "history.json.gz").write_bytes(packed)
@@ -270,10 +305,14 @@ def write_outputs(snapshot, changed, output, now=None):
         "rowsPerSnapshot": row_count, "distinctItems": len(snapshot["items"]),
         "jsonBytes": len(raw), "gzipBytes": len(packed), "stateGzipBytes": len(state),
         "sevenDayBytes": len(packed) * 24 * 7, "thirtyDayBytes": len(packed) * 24 * 30,
+        "historyCheckpointBytes": (output / "history-state.json.gz").stat().st_size,
+        "iconBytes": asset_stats["iconBytes"], **publish_stats,
     }
     snapshot["storage"] = metrics
     # Storage metrics refer to the retained snapshot before this small dashboard-only annotation.
-    (output / "latest.json").write_text(json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
+    latest = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    (output / "latest.json").write_bytes(latest)
+    (output / "latest.json.gz").write_bytes(gzip.compress(latest, compresslevel=9, mtime=0))
     (output / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
     summary = f"""## EU Normal auction collection
 
@@ -287,6 +326,7 @@ Source: {BASE} · collected {snapshot['fetchedAt']}
         summary += f"| {market['label']} | {stamp} | {len(market['rows']):,} | {market['auctionCount']} |\n"
     summary += f"\nCompressed snapshot: **{len(packed):,} bytes**. At 24 new snapshots/day: **{metrics['sevenDayBytes'] / 1_000_000:.1f} MB / 7 days**, **{metrics['thirtyDayBytes'] / 1_000_000:.1f} MB / 30 days** (excluding artifact overhead and Pages builds).\n"
     summary += "\nSales fields are inferred units. Rolling 24-hour totals overlap; never sum them across hourly snapshots. Listing deltas are inventory changes, not sales. Individual auction IDs/expiry buckets are not provided by this feed.\n"
+    summary += f"\nCatalog: {asset_stats['items']:,} items, {asset_stats['cachedItems']:,} with cached icons; {asset_stats['downloadedIcons']:,} new unique icons downloaded, {asset_stats['remainingIcons']:,} pending ({asset_stats['deferredIcons']:,} deferred by budget/limit, {asset_stats['failedIcons']:,} failed). Compiled chart history: {publish_stats['historyFiles']:,} item files; checkpoint {(metrics['historyCheckpointBytes'] / 1_000_000):.2f} MB.\n"
     for warning in snapshot["warnings"]:
         summary += f"\n- {warning}"
     (output / "summary.md").write_text(summary + "\n", encoding="utf-8")
@@ -296,7 +336,23 @@ Source: {BASE} · collected {snapshot['fetchedAt']}
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
             handle.write(f"changed={'true' if changed else 'false'}\nfingerprint={snapshot['fingerprint']}\nretention_days={snapshot['retentionDays']}\n")
+            # Rotate two bounded checkpoints, preserving an earlier valid copy
+            # if overwrite/upload of the other slot fails.
+            slot = int(os.environ.get("GITHUB_RUN_NUMBER", "0")) % 2
+            renew_assets = bool(asset_stats["changed"] or os.environ.get("ASSETS_RENEW") == "true")
+            handle.write(f"state_slot={slot}\nassets_changed={'true' if renew_assets else 'false'}\n")
     return metrics
+
+
+def poll_window_wait(previous, config, now=None):
+    """Absorb small Actions scheduling jitter without skipping a whole hour."""
+    if not previous or previous.get("schemaVersion") != 1 or previous.get("fields") != FIELDS:
+        return 0
+    moment = now or utc_now()
+    fetched = datetime.fromisoformat(previous["fetchedAt"].replace("Z", "+00:00"))
+    elapsed = (moment - fetched).total_seconds()
+    remaining = config.get("minimum_poll_minutes", 60) * 60 - elapsed
+    return math.ceil(remaining) + 1 if elapsed >= 0 and 0 < remaining <= 90 else 0
 
 
 def main():
@@ -304,13 +360,36 @@ def main():
     parser.add_argument("--config", type=Path, default=ROOT / "collector/config.json")
     parser.add_argument("--previous", type=Path, default=ROOT / ".local/previous/snapshot.json.gz")
     parser.add_argument("--output", type=Path, default=ROOT / ".local/output")
+    parser.add_argument("--history", type=Path, default=ROOT / ".local/previous/history-state.json.gz")
+    parser.add_argument("--assets", type=Path, default=ROOT / ".local/assets")
+    parser.add_argument("--max-icons", type=int, default=500, help="Maximum new unique icon files to fetch this run (cached files are reused)")
     args = parser.parse_args()
     config = validate_config(json.loads(args.config.read_text(encoding="utf-8")))
     previous = None
     if args.previous.exists():
         previous = json.loads(gzip.decompress(args.previous.read_bytes()))
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        wait = poll_window_wait(previous, config)
+        if wait:
+            print(f"Waiting {wait}s for the hourly source polling window.", flush=True)
+            # Small chunks also keep runner logs responsive during the wait.
+            while wait:
+                interval = min(30, wait)
+                time.sleep(interval)
+                wait -= interval
+    history_state = None
+    if args.history.exists():
+        try:
+            history_state = validate_history(json.loads(gzip.decompress(args.history.read_bytes())))
+        except (OSError, ValueError, TypeError, KeyError):
+            print("History checkpoint is invalid; starting a fresh compiled series rather than inventing history.")
+    if history_state is None and previous and previous.get("fields") == FIELDS:
+        # Migrate a legacy snapshot into the compiled series before collecting
+        # the next hour. This is real retained evidence, not invented backfill.
+        history_state = update_history(previous, now_ms=int(utc_now().timestamp() * 1000))
     snapshot, changed = collect(config, previous)
-    metrics = write_outputs(snapshot, changed, args.output)
+    metrics = write_outputs(snapshot, changed, args.output, history_state=history_state,
+                            assets=args.assets, max_icons=max(0, args.max_icons))
     print(json.dumps({"changed": changed, **metrics}))
 
 
