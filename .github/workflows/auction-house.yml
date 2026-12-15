@@ -1,0 +1,89 @@
+name: Refresh auction markets
+
+on:
+  schedule:
+    - cron: '27 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main, forever]
+    paths:
+      - 'index*.html'
+      - 'assets/**'
+      - 'collector/**'
+      - 'tests/**'
+      - '.github/workflows/auction-house.yml'
+
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: auction-pages
+  cancel-in-progress: false
+
+jobs:
+  collect-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check calculations and normalization
+        run: |
+          python -m unittest discover -s tests -p 'test_*.py' -v
+          node --test tests/arbitrage.test.mjs
+      - name: Restore most recent state
+        run: python collector/restore.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Collect current markets
+        id: collect
+        run: python collector/collect.py
+      - name: Retain latest state for retries and inventory comparisons
+        uses: actions/upload-artifact@v7
+        with:
+          name: ah-state-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .local/output/state.json.gz
+          retention-days: 2
+          compression-level: 0
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Retain one compact snapshot per source update
+        if: steps.collect.outputs.changed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ah-snapshot-${{ steps.collect.outputs.fingerprint }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .local/output/history.json.gz
+          retention-days: ${{ steps.collect.outputs.retention_days }}
+          compression-level: 0
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Stage public website
+        run: python collector/build_site.py
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+      - name: Upload website
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+          retention-days: 1
+
+  deploy:
+    needs: collect-and-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy website
+        id: deployment
+        uses: actions/deploy-pages@v4

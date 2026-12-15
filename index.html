@@ -3,7 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Cem Manit / Ballin 3 Timers</title>
+  <title>Cem Manit / Ballin 3 / Arbitrage</title>
+  <link rel="stylesheet" href="assets/arbitrage.css" />
+  <script type="module" src="assets/arbitrage.js"></script>
   <style>
     :root {
       --bg-1: #09030f;
@@ -358,7 +360,7 @@
 </head>
 <body data-theme="cem">
   <div class="shell">
-    <nav class="tabs" role="tablist" aria-label="Timer tabs">
+    <nav class="tabs" role="tablist" aria-label="Site sections">
       <button class="tab-button" id="tab-cem" type="button" role="tab" aria-selected="true" aria-controls="panel-cem" data-tab="cem">
         <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
@@ -375,6 +377,12 @@
           <circle cx="15.85" cy="8.35" r="0.75"/>
         </svg>
         BALLIN 3
+      </button>
+      <button class="tab-button" id="tab-arbitrage" type="button" role="tab" aria-selected="false" aria-controls="panel-arbitrage" data-tab="arbitrage">
+        <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 17 10 11l4 3 6-9M15 5h5v5M4 21h16" fill="none"/>
+        </svg>
+        Arbitrage
       </button>
     </nav>
 
@@ -455,8 +463,58 @@
 
         <p id="ballin-status" class="status">The party gathers soon.</p>
       </section>
+      <section class="panel" id="panel-arbitrage" role="tabpanel" aria-labelledby="tab-arbitrage">
+        <div class="arb-topline"><span class="arb-kicker">WoW Forever · EU Normal</span><span id="arb-freshness" class="arb-pill">Waiting for data</span></div>
+        <div class="arb-intro">
+          <div><h2>Find your next trade.</h2><p>Compare the faction houses and Blackwater, with fees and demand in view.</p></div>
+          <button id="arb-export" class="arb-button" type="button" disabled>Export CSV <span aria-hidden="true">↗</span></button>
+        </div>
+        <div class="arb-stats" aria-label="Market overview">
+          <div><span id="arb-item-count">—</span><small>items tracked</small></div>
+          <div><span id="arb-auction-count">—</span><small>listings across 3 houses</small></div>
+          <div><span id="arb-match-count">—</span><small>matching opportunities</small></div>
+          <div><span id="arb-storage">—</span><small id="arb-storage-caption">retained hourly summaries</small></div>
+        </div>
+        <form class="arb-filters" id="arb-filters" aria-label="Opportunity filters">
+          <label class="arb-route">Trade route<select id="arb-route"><option value="alliance-neutral">Alliance → Blackwater</option><option value="horde-neutral">Horde → Blackwater</option><option value="neutral-alliance">Blackwater → Alliance</option><option value="neutral-horde">Blackwater → Horde</option></select></label>
+          <label class="arb-search">Search items<input id="arb-search" type="search" placeholder="Mooncloth, shirts, item ID…" /></label>
+          <label>Min. net (gold)<input id="arb-profit" type="number" min="0" step="0.1" value="0.1" /></label>
+          <label>Min. ROI (%)<input id="arb-roi" type="number" min="0" step="1" value="5" /></label>
+          <label>Min. est. units / day<input id="arb-volume" type="number" min="0" step="1" value="0" /></label>
+          <label class="arb-check"><input id="arb-quiet" type="checkbox" checked /> Hide zero / unknown demand</label>
+        </form>
+        <details class="arb-costs"><summary>Fees &amp; cost allowance</summary><div class="arb-cost-fields"><label>Destination cut (%)<input id="arb-fee" type="number" min="0" max="99" step="0.1" value="15" /></label><label>Extra cost per unit (gold)<input id="arb-cost" type="number" min="0" step="0.01" value="0" /></label><p>Include transfer costs and expected lost deposits in the allowance. A refunded deposit is not a sale cost.</p></div></details>
+        <p id="arb-status" class="arb-message" role="status" aria-live="polite">Open this tab to load the latest collected data.</p>
+        <div class="arb-table-wrap" tabindex="0" aria-label="Scrollable opportunities table">
+          <table class="arb-table">
+            <thead><tr>
+              <th scope="col"><button type="button" data-sort="name">Item</button></th>
+              <th scope="col"><button type="button" data-sort="buyPrice">Buy / unit</button></th>
+              <th scope="col"><button type="button" data-sort="sellPrice">Est. sell / unit</button></th>
+              <th scope="col" aria-sort="descending"><button type="button" data-sort="profit">Est. net / unit ↓</button></th>
+              <th scope="col"><button type="button" data-sort="roi">ROI</button></th>
+              <th scope="col">Stock buy / sell</th>
+              <th scope="col"><button type="button" data-sort="volume">Est. units / 24h</button></th>
+              <th scope="col"><button type="button" data-sort="supplyDays">Days of supply</button></th>
+              <th scope="col">Confidence</th>
+            </tr></thead>
+            <tbody id="arb-rows"><tr><td colspan="9" class="arb-empty">Hourly market data will appear here.</td></tr></tbody>
+          </table>
+        </div>
+        <div class="arb-pagination"><span id="arb-page-label"></span><div><button id="arb-prev" class="arb-button" type="button" disabled>Previous</button><button id="arb-next" class="arb-button" type="button" disabled>Next</button></div></div>
+        <div class="arb-notes"><p>Sales volumes are provider estimates from hourly snapshots. Cancellations and expiries are not confirmed sales. Missing data stays unknown.</p><p>Sell estimates use the lower of the current ask and a recent inferred trade price when available. Verify listings in game before buying.</p></div>
+        <footer class="arb-footer"><span id="arb-timestamps">No collection loaded.</span><a href="https://auctionhouse.tk.gg/data/" target="_blank" rel="noopener noreferrer">Market data: AuctionHouse ↗</a><span>Game data: Blizzard Entertainment. Unaffiliated fan tool.</span></footer>
+      </section>
     </main>
   </div>
+  <dialog id="arb-detail" class="arb-dialog" aria-labelledby="arb-detail-title">
+    <div class="arb-detail-header"><div><span class="arb-kicker">Trade details</span><h2 id="arb-detail-title">Item</h2></div><button id="arb-detail-close" class="arb-button" type="button" aria-label="Close item details">Close ×</button></div>
+    <p id="arb-detail-status" class="arb-message" role="status"></p>
+    <div id="arb-chart" class="arb-chart" aria-label="Seven day price history"></div>
+    <div class="arb-depth"><label>Units to buy<input id="arb-quantity" type="number" min="1" max="100000" step="1" value="1" /></label><p id="arb-depth-result"></p></div>
+    <p class="arb-detail-note">Books contain aggregated price levels, not individual auction IDs or expiry times. Only the returned depth can support the purchase estimate.</p>
+    <a id="arb-source-link" target="_blank" rel="noopener noreferrer">View item at the data source ↗</a>
+  </dialog>
 
   <script>
     const cemTarget = new Date('2026-12-26T15:58:04+01:00');
@@ -584,13 +642,15 @@
     }
 
     function setTab(tabName, updateHash = true) {
-      const theme = tabName === 'ballin' ? 'ballin' : 'cem';
+      if (!['cem', 'ballin', 'arbitrage'].includes(tabName)) tabName = 'cem';
+      const theme = tabName;
       body.dataset.theme = theme;
       card.classList.remove('done');
 
       buttons.forEach((button) => {
         const selected = button.dataset.tab === tabName;
         button.setAttribute('aria-selected', selected ? 'true' : 'false');
+        button.tabIndex = selected ? 0 : -1;
       });
 
       panels.forEach((panel) => {
@@ -598,18 +658,30 @@
       });
 
       if (updateHash) {
-        history.replaceState(null, '', tabName === 'ballin' ? '#ballin3' : '#cem');
+        history.replaceState(null, '', tabName === 'ballin' ? '#ballin3' : `#${tabName}`);
       }
+      document.dispatchEvent(new CustomEvent('tabchange', { detail: { tab: tabName } }));
     }
 
     buttons.forEach((button) => {
       button.addEventListener('click', () => setTab(button.dataset.tab));
+      button.addEventListener('keydown', (event) => {
+        const list = Array.from(buttons);
+        const position = list.indexOf(button);
+        let next;
+        if (event.key === 'ArrowRight') next = (position + 1) % list.length;
+        if (event.key === 'ArrowLeft') next = (position + list.length - 1) % list.length;
+        if (event.key === 'Home') next = 0;
+        if (event.key === 'End') next = list.length - 1;
+        if (next !== undefined) { event.preventDefault(); setTab(list[next].dataset.tab); list[next].focus(); }
+      });
     });
 
     function bootFromHash() {
       const hash = window.location.hash.toLowerCase();
-      setTab(hash.includes('ballin') ? 'ballin' : 'cem', false);
+      setTab(hash === '#arbitrage' ? 'arbitrage' : hash.includes('ballin') ? 'ballin' : 'cem', false);
     }
+    window.addEventListener('hashchange', bootFromHash);
 
     function updateAllTimers() {
       updateCemTimer();

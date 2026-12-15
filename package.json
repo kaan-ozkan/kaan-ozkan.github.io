@@ -1,0 +1,9 @@
+{
+  "name": "kaan-personal-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/arbitrage.test.mjs",
+    "test:browser": "node tests/browser-check.mjs"
+  }
+}

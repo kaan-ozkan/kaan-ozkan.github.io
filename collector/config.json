@@ -1,0 +1,11 @@
+{
+  "retention_days": 7,
+  "stale_after_hours": 3,
+  "minimum_poll_minutes": 60,
+  "markets": {
+    "alliance": {"key": "eu-2-111", "house": 111, "label": "Alliance", "fee": 0.05},
+    "horde": {"key": "eu-2-114", "house": 114, "label": "Horde", "fee": 0.05},
+    "neutral": {"key": "eu-2-117", "house": 117, "label": "Blackwater", "fee": 0.15}
+  },
+  "coverage_check_items": [3427]
+}
