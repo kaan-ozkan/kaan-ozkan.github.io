@@ -56,6 +56,15 @@ exercise the real GitHub credential even when data is fresh. They still dispatch
 the timer with `force=false`; no provider polling guard is bypassed. Redeploy the
 normal configuration after verification to remove this temporary variable.
 
+Production verification: on **2026-12-15 at 16:27:15 UTC**, Cloudflare emitted a
+real Cron event with outcome `ok`, no exceptions, and an accepted GitHub dispatch.
+The resulting [GitHub timer run](https://github.com/kaan-ozkan/kaan-ozkan.github.io/actions/runs/49589399909)
+completed successfully. Data was already fresh, so its collection guard correctly
+avoided another provider poll. The temporary verification variable was then
+removed by deploying the normal configuration. The earlier live test caught
+Cloudflare's unsupported `redirect: "error"` default; authenticated requests now
+use `manual`, which also prevents credentials following redirects.
+
 ```powershell
 node --test tests/cloudflare-timer.test.mjs
 node .local/cloudflare-tools/node_modules/wrangler/bin/wrangler.js deploy --dry-run --config ops/cloudflare-auction-timer/wrangler.jsonc
