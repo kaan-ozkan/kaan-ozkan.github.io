@@ -25,6 +25,8 @@ Collection runs on relevant code pushes to `main` and manual dispatch. A separat
 
 GitHub schedules remain best-effort. A successful push/manual run does not verify scheduling: check that **Auction collection timer** actually has an Actions run with event `schedule`. Its manual **force** input tests the timer-to-collector dispatch chain, while the collector still enforces the provider polling limit. Develop on `forever` and merge into `main` to publish; Pages permits deployment only from `main`. Manual collector runs on other branches can collect/build but skip deployment. Hourly data updates deploy through Pages without committing data to Git.
 
+An [independent Cloudflare clock](ops/cloudflare-auction-timer/README.md) is prepared for deployments where GitHub stops creating scheduled events. It uses the same timer/collector and requires Cloudflare authorization plus a repository-scoped Actions token before activation. Committing its configuration does not deploy or enable the Worker.
+
 Each run validates the collector and ranking calculations, restores recent state, fetches the three market overviews, saves compressed data, stages the site, and deploys it. Overlapping runs are serialized. A run within an hour of the retained last fetch reuses state rather than re-polling the provider. If a house fails, retained data is used with a warning; a first run with no usable fallback fails visibly.
 
 ## Refreshing the dashboard
