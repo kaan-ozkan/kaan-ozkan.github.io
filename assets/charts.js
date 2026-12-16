@@ -1,4 +1,4 @@
-import { formatTime, formatEstimate, moneyText } from './ui-money.js?v=20261216-lusus11';
+import { formatTime, formatEstimate, moneyText } from './ui-money.js?v=20261216-lusus12';
 export const MARKET_COLORS = { alliance: '#80b9ed', horde: '#e39196', neutral: '#d9bd70' };
 export const MARKET_LABELS = { alliance: 'Alliance', horde: 'Horde', neutral: 'Blackwater' };
 const SVG = 'http://www.w3.org/2000/svg';

@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 from .analysis import ROUTES, assess, shortlist, number, decision_notes, history_summary, explanation_text
 from .knowledge import ROOT, STATE, SITE, Knowledge, download, utc
 from .prepare import SYSTEM, MODEL_ID, load_sources
+from .conversation import resolve_request, analysis_context, current_messages, grounded_overview
 
 ALLOWED_ORIGINS = {SITE, 'http://127.0.0.1:8766', 'http://localhost:8766'}
 MAX_BODY = 128000
@@ -116,11 +117,14 @@ class App:
         pieces = [SYSTEM, 'CURRENT SERVER SNAPSHOT: ' + self.snapshot.get('fetchedAt', 'unknown'), 'Selected route: ' + route]
         if self.refresh_error: pieces.append(self.refresh_error)
         if body.get('scope') == 'market':
-            ranked = shortlist(self.snapshot, route, other_copper=cost, fee_override=fee, **pricing)
+            explicit_subjects=bool(selected)
+            ranked = ([trade for item_id in selected if (trade:=assess(self.snapshot,item_id,route,cost,fee_override=fee,**pricing))] if explicit_subjects else shortlist(self.snapshot, route, limit=3, other_copper=cost, fee_override=fee, **pricing))
             calculations = ranked[:3]
             keys = ('itemId','name','buyCopper','targetCopper','netCopper','maxBreakEvenBuyCopper','nearAskUnits','estimatedUnitsPerDay','flags')
-            pieces.append('Full-snapshot deterministic shortlist (not executed trades):\n' + json.dumps([{key: row[key] for key in keys} for row in ranked[:4]], separators=(',', ':')))
+            pieces.append('CURRENT route results (only these items may be recommended; earlier assistant replies are not current data):\n' + json.dumps([{key: row[key] for key in keys} for row in calculations], separators=(',', ':')))
             if not selected: selected = [row['itemId'] for row in ranked[:2]]
+        context=analysis_context(body,self.snapshot,[row['itemId'] for row in calculations] if body.get('scope')=='market' else [body['itemId']])
+        pieces.append(f"CURRENT scenario: route {route}, destination AH cut {context['fee']*100:g}%, other allowance {cost}c/unit. These supersede any earlier route or fee.")
         fetched={item_id:(SOURCES.submit(self.knowledge.reference,item_id),SOURCES.submit(self.history,item_id)) for item_id in selected[:2]}
         for item_id in selected[:2]:
             facts = self.knowledge.facts(item_id)
@@ -156,23 +160,28 @@ class App:
         for _,block in sorted(optional,key=lambda entry:entry[0]):
             candidate=system+'\n\n'+block
             if (len(tokenizer.encode(candidate))<=2800 if tokenizer else len(candidate)<=9000):system=candidate
-        return system, references, calculations
+        system+='\n\nAnswer the latest question for CURRENT ROUTE '+route+'. Use only its current figures. Do not repeat an earlier route analysis.'
+        return system, references, calculations, context
 
     def chat(self, body):
         validate(body)
+        body=resolve_request(body)
         if self.model is None: return {'error': {'code': 'setup_required', 'message': 'Lusus is loading or needs its trained adapter. Run lusus/start.ps1.'}}, 503
         if not self.busy.acquire(blocking=False): return {'error': {'code': 'busy', 'message': 'Lusus is answering another question. Try again when that reply finishes.'}}, 429
         self.cancel_event.clear()
         try:
             started=time.monotonic()
-            system, refs, calculations = self.context(body)
+            system, refs, calculations, context = self.context(body)
             context_done=time.monotonic()
-            reply = self.model.reply(system, body['messages'], cancel_event=self.cancel_event)
+            messages=current_messages(body['messages'],context)
+            reply = self.model.reply(system, messages, cancel_event=self.cancel_event)
             if self.cancel_event.is_set(): return {'error': {'code': 'stopped', 'message': 'Reply stopped.'}}, 499
             if not reply: raise ValueError('The local model returned no reply')
             reply, removed = explanation_text(reply)
             if not reply: raise ValueError('The local model returned no reliable summary')
-            return {'text': reply, 'model': 'Lusus', 'references': refs, 'calculations': calculations, 'calculatedBoundsSeparate': bool(removed), 'local': True, 'timing':{'contextSeconds':round(context_done-started,2),'generationSeconds':round(time.monotonic()-context_done,2),'contextCharacters':len(system)}}, 200
+            summary_source='model'
+            if body.get('scope')=='market':reply,summary_source=grounded_overview(reply,calculations,[m['text'] for m in body['messages'] if m['role']=='assistant' and m.get('context')!=context])
+            return {'text': reply, 'model': 'Lusus', 'references': refs, 'calculations': calculations, 'context':context,'summarySource':summary_source,'calculatedBoundsSeparate': bool(removed), 'local': True, 'timing':{'contextSeconds':round(context_done-started,2),'generationSeconds':round(time.monotonic()-context_done,2),'contextCharacters':len(system)}}, 200
         finally:
             self.busy.release()
 
@@ -249,6 +258,9 @@ def handler_for(app):
 
 def main():
     parser = argparse.ArgumentParser(); parser.add_argument('--no-model', action='store_true', help='Only test the setup/dashboard state; generates no AI replies'); args = parser.parse_args()
+    if not args.no_model:
+        from .consent import require_gpu_consent
+        require_gpu_consent('START')
     app = App()
     server = ThreadingHTTPServer(('127.0.0.1', 8766), handler_for(app))
     (STATE / 'service.pid').write_text(str(os.getpid()), encoding='ascii')

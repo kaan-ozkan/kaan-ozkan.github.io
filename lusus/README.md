@@ -1,5 +1,11 @@
 # Lusus · local auction assistant
 
+The website now targets the [ZeroGPU hosting bridge](../ops/lusus-zerogpu/README.md),
+initially disabled pending account connection and approval. This file documents
+the optional local mode. **Ask before every local start/restart, real inference
+test or training run.** Commands below are operator instructions, not standing
+permission to execute them. Local start/training require interactive consent.
+
 Lusus is a fine-tuned open model running on this PC, with a local SQLite item
 index and fresh auction snapshots. It makes no paid API or cloud-inference calls.
 Its lotus–fox icon is an original small SVG in `assets/lusus-mark.svg`.
@@ -12,6 +18,8 @@ QLoRA fine-tuning of pretrained weights, not training a language model from zero
 ## Use
 
 After initial preparation/training:
+
+Only after the user explicitly approves starting the local GPU session:
 
 ```powershell
 pwsh -File lusus/start.ps1

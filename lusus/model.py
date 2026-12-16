@@ -14,6 +14,8 @@ def configure_environment():
 
 
 def load_model(adapter=None, training=False):
+    from .consent import require_gpu_consent
+    require_gpu_consent('TRAIN' if training else 'START')
     configure_environment()
     import torch
     from transformers import AutoTokenizer, AutoModelForCausalLM, BitsAndBytesConfig

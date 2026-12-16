@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import gzip
+import os
 import json
 import re
 import sqlite3
@@ -14,7 +15,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, HTTPRedirectHandler, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
-STATE = ROOT / '.local' / 'lusus'
+STATE = Path(os.environ.get('LUSUS_STATE_DIR', str(ROOT / '.local' / 'lusus'))).resolve()
 SITE = 'https://kaan-ozkan.github.io'
 RECIPE_URL = 'https://auctionhouse.tk.gg/api/recipes'
 ALLOWED_HOSTS = {'kaan-ozkan.github.io', 'auctionhouse.tk.gg', 'foreverdb.net'}

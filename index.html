@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Mashi Vibin'</title>
-  <link rel="stylesheet" href="assets/arbitrage.css?v=20261216-lusus11" />
+  <link rel="stylesheet" href="assets/arbitrage.css?v=20261216-lusus12" />
   <style>
     :root {
       --bg-1: #09030f;
@@ -686,7 +686,7 @@
       document.dispatchEvent(new CustomEvent('tabchange', { detail: { tab: tabName } }));
       updateAllTimers();
       if (tabName === 'arbitrage' && !arbitrageBoot) {
-        arbitrageBoot = import('./assets/arbitrage.js?v=20261216-lusus11').catch((error) => {
+        arbitrageBoot = import('./assets/arbitrage.js?v=20261216-lusus12').catch((error) => {
           document.getElementById('arb-status').textContent = 'Unable to load the auction workspace. Refresh the page to retry.';
           console.error(error);
           arbitrageBoot = null;

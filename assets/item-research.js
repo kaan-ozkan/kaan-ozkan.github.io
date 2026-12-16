@@ -1,4 +1,4 @@
-import { moneyNode, formatTime } from './ui-money.js?v=20261216-lusus11';
+import { moneyNode, formatTime } from './ui-money.js?v=20261216-lusus12';
 const NAMES = { alliance: 'Alliance', horde: 'Horde', neutral: 'Blackwater' };
 const known = value => typeof value === 'number' && Number.isFinite(value);
 const price = value => known(value) ? `${value}c (${Math.floor(value / 10000)}g ${Math.floor(value % 10000 / 100)}s ${Math.round(value % 100)}c)` : 'unknown';
@@ -41,9 +41,36 @@ export function researchPrompt(context, question = '') {
   return lines.join('\n');
 }
 
-export function prepareMessages(previous, question) {
+export function requestedRoute(text, fallback) {
+  const aliases='(?:alliance|horde|blackk?\\s*water|neutral|bw)', match=String(text).match(new RegExp(`\\b(${aliases})\\s*(?:→|->|\\bto\\b)\\s*(${aliases})\\b`,'i'));
+  if (!match) return /\b(?:reverse (?:the )?route|other way(?: around)?|opposite direction)\b/i.test(text) ? fallback.split('-').reverse().join('-') : fallback;
+  const route=match.slice(1).map(name=>/^(alliance|horde)$/i.test(name)?name.toLowerCase():'neutral').join('-');
+  if (!['alliance-neutral','horde-neutral','neutral-alliance','neutral-horde'].includes(route)) throw new Error('Choose a route between Blackwater and Alliance or Horde.');
+  return route;
+}
+
+export function requestContext(context) {
+  return {scope:context.item.id===0?'market':'item',itemId:context.item.id||null,route:context.route.join('-'),fee:context.costs?.fee,costCopper:context.costs?.otherCopper??0,pricingMode:context.costs?.pricingMode||'conservative',resaleFraction:context.costs?.pricingMode==='joker'?context.costs.resalePercent/100:1};
+}
+
+export function researchEndpoint(value) {
+  const url=new URL(value);
+  if (url.username || url.password || !['','/'].includes(url.pathname) || url.search || url.hash) throw new Error('Invalid chat service configuration.');
+  const local=url.protocol==='http:' && ['127.0.0.1','localhost'].includes(url.hostname) && url.port==='8766';
+  const hosted=url.origin==='https://forever-lusus.kozkan5624.workers.dev';
+  if (!local && !hosted) throw new Error('Invalid chat service configuration.');
+  return {endpoint:url.origin,local};
+}
+
+export function prepareMessages(previous, question, context = null) {
   const text = String(question).trim(); if (!text || text.length > 2000) throw new Error('Write a question of up to 2,000 characters.');
-  const recent = previous.slice(-8).map(message => ({ role: message.role, text: message.text.slice(0, 10000) }));
+  let compatible=[];
+  for (let i=0;i<previous.length;i+=2) {
+    const pair=previous.slice(i,i+2);
+    if (pair.length===2 && (!context || pair.every(message=>message.context && Object.keys(context).every(key=>message.context[key]===context[key])))) compatible.push(...pair);
+    else compatible=[];
+  }
+  const recent = compatible.slice(-8).map(message => ({ role: message.role, text: message.text.slice(0, 10000), ...(message.context ? {context:message.context} : {}) }));
   while (recent.length && recent.reduce((sum, message) => sum + message.text.length, text.length) > 20000) recent.splice(0, 2);
   return [...recent, { role: 'user', text }];
 }
@@ -69,30 +96,30 @@ function storedChats() {
   } catch { return new Map(); }
 }
 
-export function createResearchPanel({ onLayout = () => {}, onItemSelect = () => {} } = {}) {
+export function createResearchPanel({ onLayout = () => {}, onItemSelect = () => {}, onRouteSelect = () => {} } = {}) {
   const create = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text != null) node.textContent = text; return node; };
   const button = (text, cls = 'arb-button') => { const node = create('button', cls, text); node.type = 'button'; return node; };
   const panel = create('aside', 'arb-research-panel'); panel.id = 'arb-research-panel'; panel.hidden = true; panel.setAttribute('aria-labelledby', 'arb-research-title');
   const header = create('header', 'arb-research-header'), heading = create('h2', '', 'Item research · Lusus'); heading.id = 'arb-research-title';
   const close = button('Close'); close.setAttribute('aria-label', 'Close item research'); header.append(heading, close);
   const tabs = create('div', 'arb-research-tabs'); tabs.setAttribute('aria-label', 'Research items');
-  const body = create('div', 'arb-research-body'), identity = create('h3'), note = create('p', 'arb-muted', 'Ask about this item or switch to Market advice. Lusus runs on your computer and uses sourced item knowledge and current market data.');
+  const body = create('div', 'arb-research-body'), identity = create('h3'), note = create('p', 'arb-muted', 'Ask about this item or switch to Market advice. Lusus uses sourced item knowledge and dated market data.');
   const marketDetails = create('details', 'arb-chat-market-details'), marketSummary = create('summary', '', 'Included market context'), facts = create('div', 'arb-research-facts'); marketDetails.append(marketSummary, facts);
   const status = create('p', 'arb-muted'); status.setAttribute('role', 'status');
   const connection = create('details', 'arb-chat-connection'), connectionTitle = create('summary', '', 'Lusus connection'), serviceStatus = create('p', 'arb-muted'); serviceStatus.setAttribute('role', 'status');
   const accessLabel = create('label', '', 'Private Lusus access code'), accessInput = create('input'); accessInput.type = 'password'; accessInput.autocomplete = 'current-password'; accessInput.placeholder = 'Code in .local/lusus/access-code.txt'; accessLabel.append(accessInput);
   const unlock = button('Unlock chat'), recheck = button('Check connection'), lock = button('Lock', 'arb-text-button'), connectionActions = create('div', 'arb-research-actions'); connectionActions.append(unlock, recheck, lock);
-  const setupLink = create('a', 'arb-chat-setup-link', 'Local Lusus setup ↗'); setupLink.href = 'https://github.com/kaan-ozkan/kaan-ozkan.github.io/blob/main/lusus/README.md'; setupLink.target = '_blank'; setupLink.rel = 'noopener noreferrer';
-  const localDashboard = create('a', 'arb-chat-setup-link', 'Open the local dashboard ↗'); localDashboard.href = 'http://127.0.0.1:8766/#arbitrage'; localDashboard.target = '_blank'; localDashboard.rel = 'noopener noreferrer';
+  const setupLink = create('a', 'arb-chat-setup-link', 'Lusus hosting setup ↗'); setupLink.href = 'https://github.com/kaan-ozkan/kaan-ozkan.github.io/blob/main/ops/lusus-zerogpu/README.md'; setupLink.target = '_blank'; setupLink.rel = 'noopener noreferrer';
+  const localDashboard = create('a', 'arb-chat-setup-link', 'Open the local dashboard ↗'); localDashboard.href = 'http://127.0.0.1:8766/#arbitrage'; localDashboard.target = '_blank'; localDashboard.rel = 'noopener noreferrer'; localDashboard.hidden=true;
   const connectionLinks = create('div', 'arb-chat-sources'); connectionLinks.append(setupLink, localDashboard);
   connection.append(connectionTitle, serviceStatus, accessLabel, connectionActions, connectionLinks);
   const log = create('div', 'arb-chat-log'); log.setAttribute('role', 'log'); log.setAttribute('aria-label', 'Item conversation'); log.setAttribute('aria-live', 'polite');
   const form = create('form', 'arb-chat-form'), label = create('label', 'arb-research-question-label', 'Ask Lusus about this item'), question = create('textarea'); question.rows = 3; question.maxLength = 2000; question.placeholder = 'Ask a question or follow up…'; label.append(question);
   const actions = create('div', 'arb-research-actions'), send = create('button', 'arb-primary', 'Ask Lusus'), stop = button('Stop'), clear = button('Clear this chat', 'arb-text-button'); send.type = 'submit'; stop.hidden = true; actions.append(send, stop, clear); form.append(label, actions);
   const fallback = create('details', 'arb-research-preview'), summary = create('summary', '', 'Review item briefing'), promptBox = create('textarea'), copy = button('Copy item briefing'); promptBox.readOnly = true; promptBox.rows = 10; promptBox.setAttribute('aria-label', 'Prepared research prompt'); fallback.append(summary, promptBox, copy);
-  const help = create('small', 'arb-research-attribution', 'Local model · no cloud inference or API charges. This PC must be running Lusus. Conversations are saved only in this browser.');
+  const help = create('small', 'arb-research-attribution', 'ZeroGPU hosting · free quota and queues apply. No automatic local or paid fallback. Conversation history is saved in this browser; submitted questions are sent to the hosted service.');
   body.append(identity, note, marketDetails, status, connection, log, form, fallback, help); panel.append(header, tabs, body); document.body.append(panel);
-  const entries = new Map(), saved = storedChats(); let selected = null, trigger = null, endpoint = '', health = null, token = '', authenticated = false, connectionBusy = false, connectionText = 'Checking Lusus connection…', persistTimer, connectionTimer, connectionRetries = 0;
+  const entries = new Map(), saved = storedChats(); let selected = null, trigger = null, endpoint = '', local = false, health = null, token = '', authenticated = false, connectionBusy = false, connectionText = 'Checking Lusus connection…', persistTimer, connectionTimer, connectionRetries = 0;
   try { token = sessionStorage.getItem(SESSION_STORE) || ''; } catch {}
   function persist() {
     for (const [id, entry] of entries) saved.set(id, { id, name: entry.context.item.name, question: entry.question, messages: entry.messages.slice(-16) });
@@ -102,7 +129,7 @@ export function createResearchPanel({ onLayout = () => {}, onItemSelect = () => 
   }
   const updateBriefing = () => { const entry = entries.get(selected); if (entry) promptBox.value = researchPrompt(entry.context, entry.question); };
   async function api(path, { candidate = token, payload, signal } = {}) {
-    const response = await fetch(endpoint + path, { targetAddressSpace: 'loopback', method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${candidate}` }, body: payload ? JSON.stringify(payload) : '{}', signal: signal || AbortSignal.timeout(90000) });
+    const response = await fetch(endpoint + path, { ...(local ? {targetAddressSpace:'loopback'} : {}), method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${candidate}` }, body: payload ? JSON.stringify(payload) : '{}', signal: signal || AbortSignal.timeout(120000) });
     let data; try { data = await response.json(); } catch { throw new Error('The chat service returned an unreadable response. Try again later.'); }
     if (!response.ok) { const error = new Error(data.error?.message || 'The chat request failed.'); error.code = data.error?.code; throw error; }
     return data;
@@ -112,7 +139,8 @@ export function createResearchPanel({ onLayout = () => {}, onItemSelect = () => 
     question.disabled = !entry; send.disabled = !entry || entry.busy || !authenticated || !health?.configured || !entry.question.trim();
     stop.hidden = !entry?.busy; clear.disabled = !entry || entry.busy;
     unlock.disabled = connectionBusy || !health?.configured; recheck.disabled = connectionBusy; lock.hidden = !authenticated; accessLabel.hidden = authenticated;
-    serviceStatus.textContent = connectionText; connectionTitle.textContent = authenticated ? 'Lusus connected · local GPU' : 'Connect local Lusus';
+    serviceStatus.textContent = connectionText; connectionTitle.textContent = authenticated ? `Lusus connected · ${local?'local GPU':'ZeroGPU'}` : 'Connect Lusus';
+    stop.textContent=local?'Stop':'Stop waiting';
   }
   function safeLink(url, text) {
     let parsed; try { parsed = new URL(url); } catch { return create('span', '', text); }
@@ -130,8 +158,9 @@ export function createResearchPanel({ onLayout = () => {}, onItemSelect = () => 
     const entry = entries.get(selected); log.replaceChildren(); form.hidden = !entry;
     if (!entry) { log.append(create('p', 'arb-muted', 'Choose an item to start a conversation.')); return; }
     for (const message of entry.messages) {
-      const bubble = create('article', `arb-chat-message arb-chat-${message.role}`), caption = create('strong', 'arb-chat-author', message.role === 'user' ? 'You' : 'Lusus');
+      const bubble = create('article', `arb-chat-message arb-chat-${message.role}`), caption = create('strong', 'arb-chat-author', message.role === 'user' ? 'You' : message.summarySource==='calculation' ? 'Lusus · calculated summary' : 'Lusus');
       const text = create('div', 'arb-chat-text'); appendReply(text, message.text, message.references || []); bubble.append(caption, text);
+      if (message.context?.route) { const route=create('small','arb-muted',message.context.route.split('-').map(name=>NAMES[name]||name).join(' → '));bubble.insertBefore(route,text); }
       if (Array.isArray(message.calculations) && message.calculations.length) {
         const computed = create('details', 'arb-chat-calculations'), title = create('summary', '', 'Calculated trade figures · before expiry losses'); computed.open = true; computed.append(title);
         for (const trade of message.calculations.slice(0,3)) {
@@ -175,16 +204,17 @@ export function createResearchPanel({ onLayout = () => {}, onItemSelect = () => 
     connectionBusy = true; connectionText = 'Checking Lusus connection…'; updateActions();
     try {
       if (!endpoint) {
-        const response = await fetch('assets/research-config.json?v=20261216-lusus11', { cache: 'no-cache', signal: AbortSignal.timeout(10000) }); if (!response.ok) throw new Error('The chat connection is not configured.');
-        const config = await response.json(), url = new URL(config.endpoint);
-        if (url.protocol !== 'http:' || !['127.0.0.1','localhost'].includes(url.hostname) || url.port !== '8766' || url.username || url.password) throw new Error('Invalid chat service configuration.'); endpoint = url.origin;
+        const response = await fetch('assets/research-config.json?v=20261216-lusus12', { cache: 'no-cache', signal: AbortSignal.timeout(10000) }); if (!response.ok) throw new Error('The chat connection is not configured.');
+        const config = researchEndpoint((await response.json()).endpoint); endpoint=config.endpoint;local=config.local;
+        localDashboard.hidden=!local;
+        if(local){setupLink.textContent='Local Lusus setup ↗';setupLink.href='https://github.com/kaan-ozkan/kaan-ozkan.github.io/blob/main/lusus/README.md';help.textContent='Local inference requires your explicit approval before starting the service. Conversation history is saved in this browser.';}
       }
-      const response = await fetch(endpoint + '/health', { targetAddressSpace: 'loopback', cache: 'no-store', signal: AbortSignal.timeout(10000) }); if (!response.ok) throw new Error('The chat service is unavailable.');
+      const response = await fetch(endpoint + '/health', { ...(local ? {targetAddressSpace:'loopback'} : {}), cache: 'no-store', signal: AbortSignal.timeout(10000) }); if (!response.ok) throw new Error('The chat service is unavailable.');
       health = await response.json(); if (health.service !== 'lusus') throw new Error('Unexpected chat service.');
-      if (!health.configured) { authenticated = false; connection.open = true; connectionText = 'Lusus is not ready yet. Start the local service after training; check its status or see the setup link below.'; }
-      else if (token) { await api('/session'); authenticated = true; connectionText = 'Unlocked for this browser tab. Replies run on your local GPU.'; connection.open = false; }
-      else { authenticated = false; connection.open = true; connectionText = 'Enter the private code from .local/lusus/access-code.txt. Lusus runs entirely on this PC.'; }
-    } catch (error) { authenticated = false; connection.open = true; connectionText = error instanceof TypeError ? 'Start Lusus on this computer with lusus/start.ps1. If the browser blocks local access, use http://127.0.0.1:8766/#arbitrage or allow this site to connect to your local network.' : error.message; if (error.code === 'unauthorized') { token = ''; try { sessionStorage.removeItem(SESSION_STORE); } catch {} } }
+      if (!health.configured) { authenticated = false; connection.open = true; connectionText = 'Lusus is not ready yet. '+(local?'The local service is stopped or loading. Starting it requires your confirmation.':health.status||'ZeroGPU setup or activation is pending. Your local GPU is not used.'); }
+      else if (token) { await api('/session'); authenticated = true; connectionText = `Unlocked for this browser tab. Replies use ${local?'your local GPU':'hosted ZeroGPU; free quota and queues apply'}.`; connection.open = false; }
+      else { authenticated = false; connection.open = true; connectionText = 'Enter the private code from .local/lusus/access-code.txt. '+(local?'This connection uses the local service.':'Replies use hosted ZeroGPU, with no local GPU fallback.'); }
+    } catch (error) { authenticated = false; connection.open = true; connectionText = error instanceof TypeError ? (local?'The approved local service is unavailable or blocked by browser network permissions.':'The hosted Lusus service is unavailable. Check the connection later; no local or paid fallback was started.') : error.message; if (error.code === 'unauthorized') { token = ''; try { sessionStorage.removeItem(SESSION_STORE); } catch {} } }
     finally {
       connectionBusy = false; updateActions();
       if (!panel.hidden && health?.configured === false && health.status === 'loading local model' && connectionRetries++ < 20) connectionTimer = setTimeout(checkConnection, 3000);
@@ -193,7 +223,7 @@ export function createResearchPanel({ onLayout = () => {}, onItemSelect = () => 
   unlock.addEventListener('click', async () => {
     if (!health?.configured || connectionBusy) return; const candidate = accessInput.value.trim(); if (!candidate) { accessInput.focus(); return; }
     connectionBusy = true; connectionText = 'Unlocking chat…'; updateActions();
-    try { await api('/session', { candidate }); token = candidate; authenticated = true; try { sessionStorage.setItem(SESSION_STORE, token); } catch {} accessInput.value = ''; connection.open = false; connectionText = 'Unlocked for this browser tab. Replies run on your local GPU.'; question.focus(); }
+    try { await api('/session', { candidate }); token = candidate; authenticated = true; try { sessionStorage.setItem(SESSION_STORE, token); } catch {} accessInput.value = ''; connection.open = false; connectionText = `Unlocked for this browser tab. Replies use ${local?'your local GPU':'hosted ZeroGPU; free quota and queues apply'}.`; question.focus(); }
     catch (error) { authenticated = false; connectionText = error.message; }
     finally { connectionBusy = false; updateActions(); }
   });
@@ -202,14 +232,21 @@ export function createResearchPanel({ onLayout = () => {}, onItemSelect = () => 
   lock.addEventListener('click', () => { for (const entry of entries.values()) entry.controller?.abort(); token = ''; authenticated = false; try { sessionStorage.removeItem(SESSION_STORE); } catch {} connection.open = true; connectionText = 'Chat locked. Enter the private access code to continue.'; updateActions(); });
   async function submit(event) {
     event?.preventDefault(); const entry = entries.get(selected); if (!entry || entry.busy || !authenticated || !health?.configured || !entry.question.trim()) return;
-    let messages; try { messages = prepareMessages(entry.messages, entry.question); } catch (error) { entry.error = error.message; renderChat(); return; }
+    let messages, scope;
+    try {
+      const route=requestedRoute(entry.question,entry.context.route.join('-'));
+      if (route!==entry.context.route.join('-')) onRouteSelect(route);
+      scope=requestContext(entry.context);messages = prepareMessages(entry.messages, entry.question, scope);
+    } catch (error) { entry.error = error.message; renderChat(); return; }
     const submitted = messages.at(-1).text; entry.busy = true; entry.pending = submitted; entry.error = ''; entry.question = ''; entry.controller = new AbortController(); render();
     try {
-      const reply = await api('/chat', { payload: { scope: entry.context.item.id === 0 ? 'market' : 'item', itemId: entry.context.item.id || null, route: entry.context.route.join('-'), fee: entry.context.costs?.fee, costCopper: entry.context.costs?.otherCopper, pricingMode: entry.context.costs?.pricingMode || 'conservative', resaleFraction: entry.context.costs?.pricingMode === 'joker' ? entry.context.costs.resalePercent / 100 : 1, briefing: analysisBriefing(entry.context), messages }, signal: AbortSignal.any([entry.controller.signal, AbortSignal.timeout(90000)]) });
+      const reply = await api('/chat', { payload: {...scope, feeRoute:scope.route, briefing: analysisBriefing(entry.context), messages }, signal: AbortSignal.any([entry.controller.signal, AbortSignal.timeout(120000)]) });
       if (typeof reply.text !== 'string' || !reply.text.trim()) throw new Error('Lusus returned no reply.');
-      entry.messages.push({ role: 'user', text: submitted }, { role: 'assistant', text: reply.text.slice(0, 10000), references: Array.isArray(reply.references) ? reply.references.slice(0, 8) : [], calculations: Array.isArray(reply.calculations) ? reply.calculations.slice(0,3) : [] }); entry.messages = entry.messages.slice(-16);
+      const context=reply.context||scope;
+      if (context.route && context.route!==scope.route && entry.context.route.join('-')===scope.route) onRouteSelect(context.route);
+      entry.messages.push({ role: 'user', text: submitted, context }, { role: 'assistant', text: reply.text.slice(0, 10000), context, summarySource:reply.summarySource, references: Array.isArray(reply.references) ? reply.references.slice(0, 8) : [], calculations: Array.isArray(reply.calculations) ? reply.calculations.slice(0,3) : [] }); entry.messages = entry.messages.slice(-16);
     } catch (error) {
-      if (!entry.question) entry.question = submitted; entry.error = error.name === 'AbortError' ? 'Reply stopped.' : error.message;
+      if (!entry.question) entry.question = submitted; entry.error = error.name === 'AbortError' ? (local?'Reply stopped.':'Stopped waiting. The hosted request may continue until its time limit.') : error.message;
       if (error.code === 'unauthorized') { authenticated = false; token = ''; connection.open = true; connectionText = 'The private access code needs to be entered again.'; try { sessionStorage.removeItem(SESSION_STORE); } catch {} }
     } finally { entry.busy = false; entry.pending = null; entry.controller = null; persist(); if (entries.get(selected) === entry) render(); }
   }

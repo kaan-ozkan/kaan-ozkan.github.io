@@ -181,12 +181,17 @@ try {
   assert.equal(await inline.locator('.arb-sales-chart .arb-chart-legend span').count(),3);
   assert.ok(await inline.locator('.arb-sales-chart svg[aria-label*="Estimated units sold"]').count());
   // Force SVG letterboxing to reproduce the reported pointer/crosshair mismatch.
-  await inline.locator('.arb-chart:not(.arb-sales-chart) svg').evaluate(svg=>{svg.style.height='230px';svg.style.width='100%';});
+  // Keep the override across a responsive redraw; SVG nodes can be replaced
+  // by ResizeObserver after a layout change.
+  await page.addStyleTag({content:'#arb-inline-opportunities-3427 .arb-chart:not(.arb-sales-chart) svg { height:230px; width:100%; }'});
   const hoverSvg=inline.locator('.arb-chart:not(.arb-sales-chart) svg');
-  await hoverSvg.scrollIntoViewIfNeeded();const hoverBox=await hoverSvg.boundingBox();
+  await hoverSvg.click({trial:true});const hoverBox=await hoverSvg.boundingBox();
   const mouseX=hoverBox.x+hoverBox.width*.43,mouseY=hoverBox.y+hoverBox.height*.5;
   await page.mouse.move(mouseX,mouseY);
-  await page.waitForFunction(()=>document.querySelector('#arb-inline-opportunities-3427 .arb-chart-tooltip:not([hidden])'));
+  await page.waitForFunction(x=>{
+    const svg=document.querySelector('#arb-inline-opportunities-3427 .arb-chart:not(.arb-sales-chart) svg'),line=svg?.querySelector('[stroke-dasharray]');
+    return line?.getAttribute('visibility')==='visible' && Math.abs(new DOMPoint(Number(line.getAttribute('x1')),0).matrixTransform(svg.getScreenCTM()).x-x)<1;
+  },mouseX);
   const actualX=await hoverSvg.evaluate(svg=>{const line=svg.querySelector('[stroke-dasharray]');return new DOMPoint(Number(line.getAttribute('x1')),0).matrixTransform(svg.getScreenCTM()).x;});
   assert.ok(Math.abs(actualX-mouseX)<1,'Hover crosshair must follow the pointer under SVG letterboxing');
   const tip=await inline.locator('.arb-chart:not(.arb-sales-chart) .arb-chart-tooltip').boundingBox();
@@ -416,6 +421,16 @@ try {
   await page.waitForFunction(()=>document.querySelector('#arb-research-panel .arb-chat-assistant'));
   assert.equal(chatRequests.at(-1).scope,'market');assert.equal(chatRequests.at(-1).itemId,null);
   assert.match(chatRequests.at(-1).briefing,/Browser snapshot:/);assert.equal(JSON.parse(chatRequests.at(-1).briefing).itemId,0);
+  const oldRoute=chatRequests.at(-1).route;
+  const reverse=oldRoute==='alliance-neutral'?'neutral-alliance':'alliance-neutral';
+  const nextQuestion=reverse==='neutral-alliance'?'blackkwater to alliance route?':'alliance to blackwater route?';
+  await research.getByLabel('Ask Lusus about this item').fill(nextQuestion);
+  await research.getByRole('button',{name:'Ask Lusus',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('#arb-research-panel .arb-chat-assistant').length===2);
+  assert.equal(chatRequests.at(-1).route,reverse);
+  assert.equal(chatRequests.at(-1).messages.length,1,'Reversing a route must not submit the old analysis');
+  assert.equal(chatRequests.at(-1).fee,reverse==='neutral-alliance'?.05:.15);
+  assert.equal(await page.locator('#arb-route').inputValue(),reverse);
   await page.getByRole('button',{name:'Close item research'}).click();
   assert.ok(await page.locator('a[data-item-tab="3427"]').count()>0);
   for(const market of ['alliance','horde','neutral']) assert.ok(await page.locator(`#arb-view-item [data-market="${market}"]`).count()>0);

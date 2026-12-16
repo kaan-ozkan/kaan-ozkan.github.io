@@ -23,6 +23,8 @@ def encode_record(record, tokenizer, length):
 def main():
     parser = argparse.ArgumentParser(); parser.add_argument('--steps', type=int, default=40); parser.add_argument('--length', type=int, default=1280); parser.add_argument('--rank', type=int, default=16); parser.add_argument('--learning-rate', type=float, default=3e-5); args = parser.parse_args()
     if args.steps < 1 or args.length < 256: raise ValueError('Invalid training parameters')
+    from .consent import require_gpu_consent
+    require_gpu_consent('TRAIN')
     configure_environment()
     import torch
     from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
