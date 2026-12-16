@@ -280,4 +280,12 @@ against stable's 4/4. Keep the stable 40-step adapter on `main`; both stable loc
 weights and private model `main` were verified unchanged. No local GPU process
 remains. Do not repeat training without fresh approval.
 
+The user subsequently requested no hosted access-code prompt. The published
+Lusus panel now uses **Activate AI**, with a signed 30-day browser session stored
+in local storage across tabs/reloads and **Deactivate AI** to clear it. Activation
+is CPU-only; generation still requires an explicit chat submission. HF/backend
+keys stay on servers. The public site allows visitors to opt in; owner evaluation
+remains separately protected. The old private code is only for legacy clients
+and optional local mode, not something to ask the user to paste into hosted chat.
+
 A fully functioning Arbitrage tab on the user's existing GitHub Pages site, fed by a reliable scheduled collector, displaying timestamped, fee-adjusted Alliance → Neutral opportunities (and optionally other directions), stock and liquidity context, filters and CSV export, **without pretending that stale listings or estimated sales are real-time confirmed transactions**, and operating within API terms/free quotas.

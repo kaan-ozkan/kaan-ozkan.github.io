@@ -73,9 +73,18 @@ Secrets are set with SDK calls and Wrangler stdin, without echoing values:
 - Worker: `HF_TOKEN`, `HF_SPACE_URL`, `LUSUS_BACKEND_TOKEN`, `CHAT_ACCESS_SHA256`.
 - Worker variable: `LUSUS_ENABLED` in `wrangler.jsonc` (currently `1` after approved activation; set `0` before a disabled rollout).
 
-The existing `.local/lusus/access-code.txt` remains the browser's private chat
-password. Only its SHA256 hash goes to Cloudflare. HF and backend tokens stay
-server-side. The same backend token must be on both services; rerunning deployment
+The website uses **Activate AI** instead of a password prompt. The Worker issues
+a signed 30-day browser session, remembered in local storage across tabs/reloads.
+**Deactivate AI** clears that browser's activation, including other open tabs.
+An expired session returns to the activation button without asking for a code.
+Activation itself is CPU-only and does not run inference or training.
+
+This is a public opt-in flow: visitors to the website can activate chat. The
+Worker signs sessions with its existing private `CHAT_ACCESS_SHA256` secret;
+that secret and the HF/backend tokens remain server-side. Owner-only evaluation
+still requires the owner's HF token. The old access code remains supported for
+older clients and optional local mode, but the hosted UI never asks for it.
+The same backend token must be on both services; rerunning deployment
 rotates it. Runtime HF credentials should have only private adapter read access;
 replace the deployment token with a read-scoped token after setup if available.
 
@@ -101,8 +110,8 @@ flag too before maintenance. No script activates inference as part of deployment
 ## Website behavior and limits
 
 `assets/research-config.json` pins the hosted Worker. Browser requests use HTTPS
-and do not need local-network permission. Chat remains password protected, with
-browser-local history. Questions/context are sent to Cloudflare and HF for
+and do not need local-network permission. Chat uses the remembered browser
+activation, with browser-local history. Questions/context are sent to Cloudflare and HF for
 inference. Neither application explicitly logs chat content; hosting platforms
 still process requests. Worker observability and Gradio analytics are disabled.
 

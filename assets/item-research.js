@@ -1,4 +1,4 @@
-import { moneyNode, formatTime } from './ui-money.js?v=20261216-lusus12';
+import { moneyNode, formatTime } from './ui-money.js?v=20261216-lusus13';
 const NAMES = { alliance: 'Alliance', horde: 'Horde', neutral: 'Blackwater' };
 const known = value => typeof value === 'number' && Number.isFinite(value);
 const price = value => known(value) ? `${value}c (${Math.floor(value / 10000)}g ${Math.floor(value % 10000 / 100)}s ${Math.round(value % 100)}c)` : 'unknown';
@@ -86,7 +86,7 @@ export function analysisBriefing(context) {
   });
 }
 
-const CHAT_STORE = 'forever-lusus-chats-v1', SESSION_STORE = 'forever-lusus-access-v1';
+const CHAT_STORE = 'forever-lusus-chats-v1', SESSION_STORE = 'forever-lusus-access-v1', BROWSER_STORE = 'forever-lusus-browser-session-v1';
 const DEFAULT_QUESTION = 'What is this item used for, and would you flip it on my selected route?';
 function storedChats() {
   try {
@@ -106,9 +106,9 @@ export function createResearchPanel({ onLayout = () => {}, onItemSelect = () => 
   const body = create('div', 'arb-research-body'), identity = create('h3'), note = create('p', 'arb-muted', 'Ask about this item or switch to Market advice. Lusus uses sourced item knowledge and dated market data.');
   const marketDetails = create('details', 'arb-chat-market-details'), marketSummary = create('summary', '', 'Included market context'), facts = create('div', 'arb-research-facts'); marketDetails.append(marketSummary, facts);
   const status = create('p', 'arb-muted'); status.setAttribute('role', 'status');
-  const connection = create('details', 'arb-chat-connection'), connectionTitle = create('summary', '', 'Lusus connection'), serviceStatus = create('p', 'arb-muted'); serviceStatus.setAttribute('role', 'status');
-  const accessLabel = create('label', '', 'Private Lusus access code'), accessInput = create('input'); accessInput.type = 'password'; accessInput.autocomplete = 'current-password'; accessInput.placeholder = 'Code in .local/lusus/access-code.txt'; accessLabel.append(accessInput);
-  const unlock = button('Unlock chat'), recheck = button('Check connection'), lock = button('Lock', 'arb-text-button'), connectionActions = create('div', 'arb-research-actions'); connectionActions.append(unlock, recheck, lock);
+  const connection = create('details', 'arb-chat-connection'), connectionTitle = create('summary', '', 'Lusus AI'), serviceStatus = create('p', 'arb-muted'); serviceStatus.setAttribute('role', 'status');
+  const accessLabel = create('label', '', 'Private Lusus access code'), accessInput = create('input'); accessInput.type = 'password'; accessInput.autocomplete = 'current-password'; accessInput.placeholder = 'Code in .local/lusus/access-code.txt'; accessLabel.append(accessInput); accessLabel.hidden=true;
+  const unlock = button('Activate AI', 'arb-primary'), recheck = button('Check availability'), lock = button('Deactivate AI', 'arb-text-button'), connectionActions = create('div', 'arb-research-actions'); connectionActions.append(unlock, recheck, lock);
   const setupLink = create('a', 'arb-chat-setup-link', 'Lusus hosting setup ↗'); setupLink.href = 'https://github.com/kaan-ozkan/kaan-ozkan.github.io/blob/main/ops/lusus-zerogpu/README.md'; setupLink.target = '_blank'; setupLink.rel = 'noopener noreferrer';
   const localDashboard = create('a', 'arb-chat-setup-link', 'Open the local dashboard ↗'); localDashboard.href = 'http://127.0.0.1:8766/#arbitrage'; localDashboard.target = '_blank'; localDashboard.rel = 'noopener noreferrer'; localDashboard.hidden=true;
   const connectionLinks = create('div', 'arb-chat-sources'); connectionLinks.append(setupLink, localDashboard);
@@ -119,8 +119,8 @@ export function createResearchPanel({ onLayout = () => {}, onItemSelect = () => 
   const fallback = create('details', 'arb-research-preview'), summary = create('summary', '', 'Review item briefing'), promptBox = create('textarea'), copy = button('Copy item briefing'); promptBox.readOnly = true; promptBox.rows = 10; promptBox.setAttribute('aria-label', 'Prepared research prompt'); fallback.append(summary, promptBox, copy);
   const help = create('small', 'arb-research-attribution', 'ZeroGPU hosting · free quota and queues apply. No automatic local or paid fallback. Conversation history is saved in this browser; submitted questions are sent to the hosted service.');
   body.append(identity, note, marketDetails, status, connection, log, form, fallback, help); panel.append(header, tabs, body); document.body.append(panel);
-  const entries = new Map(), saved = storedChats(); let selected = null, trigger = null, endpoint = '', local = false, health = null, token = '', authenticated = false, connectionBusy = false, connectionText = 'Checking Lusus connection…', persistTimer, connectionTimer, connectionRetries = 0;
-  try { token = sessionStorage.getItem(SESSION_STORE) || ''; } catch {}
+  const entries = new Map(), saved = storedChats(); let selected = null, trigger = null, endpoint = '', local = false, health = null, token = '', authenticated = false, connectionBusy = false, connectionText = 'Checking Lusus connection…', persistTimer, connectionTimer, connectionRetries = 0, connectionGeneration = 0;
+  function saveAccess(value) { token=value;try { const storage=local?sessionStorage:localStorage,key=local?SESSION_STORE:BROWSER_STORE;if(value)storage.setItem(key,value);else storage.removeItem(key); } catch {} }
   function persist() {
     for (const [id, entry] of entries) saved.set(id, { id, name: entry.context.item.name, question: entry.question, messages: entry.messages.slice(-16) });
     if (saved.has(selected)) { const current = saved.get(selected); saved.delete(selected); saved.set(selected, current); }
@@ -138,8 +138,10 @@ export function createResearchPanel({ onLayout = () => {}, onItemSelect = () => 
     const entry = entries.get(selected);
     question.disabled = !entry; send.disabled = !entry || entry.busy || !authenticated || !health?.configured || !entry.question.trim();
     stop.hidden = !entry?.busy; clear.disabled = !entry || entry.busy;
-    unlock.disabled = connectionBusy || !health?.configured; recheck.disabled = connectionBusy; lock.hidden = !authenticated; accessLabel.hidden = authenticated;
-    serviceStatus.textContent = connectionText; connectionTitle.textContent = authenticated ? `Lusus connected · ${local?'local GPU':'ZeroGPU'}` : 'Connect Lusus';
+    unlock.disabled = connectionBusy || !health?.configured; unlock.hidden=authenticated; recheck.disabled = connectionBusy; lock.hidden = !authenticated; accessLabel.hidden = !local || authenticated;
+    unlock.textContent=local?'Unlock chat':'Activate AI';lock.textContent=local?'Lock':'Deactivate AI';
+    serviceStatus.textContent = connectionText; connectionTitle.textContent = authenticated ? (local?'Lusus connected · local GPU':'AI active · ZeroGPU') : (local?'Connect local Lusus':'Lusus AI');
+    connectionLinks.hidden=!local&&health?.configured===true;
     stop.textContent=local?'Stop':'Stop waiting';
   }
   function safeLink(url, text) {
@@ -200,36 +202,40 @@ export function createResearchPanel({ onLayout = () => {}, onItemSelect = () => 
     updateActions(); renderChat();
   }
   async function checkConnection() {
+    const generation=++connectionGeneration;
     clearTimeout(connectionTimer);
     connectionBusy = true; connectionText = 'Checking Lusus connection…'; updateActions();
     try {
       if (!endpoint) {
-        const response = await fetch('assets/research-config.json?v=20261216-lusus12', { cache: 'no-cache', signal: AbortSignal.timeout(10000) }); if (!response.ok) throw new Error('The chat connection is not configured.');
-        const config = researchEndpoint((await response.json()).endpoint); endpoint=config.endpoint;local=config.local;
+        const response = await fetch('assets/research-config.json?v=20261216-lusus13', { cache: 'no-cache', signal: AbortSignal.timeout(10000) }); if (!response.ok) throw new Error('The chat connection is not configured.');
+        const config = researchEndpoint((await response.json()).endpoint); if(generation!==connectionGeneration)return;endpoint=config.endpoint;local=config.local;
+        try {token=(local?sessionStorage:localStorage).getItem(local?SESSION_STORE:BROWSER_STORE)||'';}catch{}
         localDashboard.hidden=!local;
         if(local){setupLink.textContent='Local Lusus setup ↗';setupLink.href='https://github.com/kaan-ozkan/kaan-ozkan.github.io/blob/main/lusus/README.md';help.textContent='Local inference requires your explicit approval before starting the service. Conversation history is saved in this browser.';}
       }
       const response = await fetch(endpoint + '/health', { ...(local ? {targetAddressSpace:'loopback'} : {}), cache: 'no-store', signal: AbortSignal.timeout(10000) }); if (!response.ok) throw new Error('The chat service is unavailable.');
-      health = await response.json(); if (health.service !== 'lusus') throw new Error('Unexpected chat service.');
+      const checkedHealth=await response.json();if(generation!==connectionGeneration)return;health=checkedHealth;if (health.service !== 'lusus') throw new Error('Unexpected chat service.');
       if (!health.configured) { authenticated = false; connection.open = true; connectionText = 'Lusus is not ready yet. '+(local?'The local service is stopped or loading. Starting it requires your confirmation.':health.status||'ZeroGPU setup or activation is pending. Your local GPU is not used.'); }
-      else if (token) { await api('/session'); authenticated = true; connectionText = `Unlocked for this browser tab. Replies use ${local?'your local GPU':'hosted ZeroGPU; free quota and queues apply'}.`; connection.open = false; }
-      else { authenticated = false; connection.open = true; connectionText = 'Enter the private code from .local/lusus/access-code.txt. '+(local?'This connection uses the local service.':'Replies use hosted ZeroGPU, with no local GPU fallback.'); }
-    } catch (error) { authenticated = false; connection.open = true; connectionText = error instanceof TypeError ? (local?'The approved local service is unavailable or blocked by browser network permissions.':'The hosted Lusus service is unavailable. Check the connection later; no local or paid fallback was started.') : error.message; if (error.code === 'unauthorized') { token = ''; try { sessionStorage.removeItem(SESSION_STORE); } catch {} } }
+      else if (token) { await api('/session');if(generation!==connectionGeneration)return;authenticated = true; connectionText = local?'Unlocked for this browser tab. Replies use your local GPU.':'AI is active in this browser. Replies use hosted ZeroGPU; free quota and queues apply.'; connection.open = false; }
+      else { authenticated = false; connection.open = true; connectionText = local?'Enter the private code from .local/lusus/access-code.txt. This connection uses the local service.':'Activate AI to chat with Lusus. Your choice is remembered in this browser. Replies use hosted ZeroGPU.'; }
+    } catch (error) { if(generation!==connectionGeneration)return;authenticated = false; connection.open = true; connectionText = error instanceof TypeError ? (local?'The approved local service is unavailable or blocked by browser network permissions.':'The hosted Lusus service is unavailable. Check availability later; no local or paid fallback was started.') : error.message; if (error.code === 'unauthorized') { saveAccess('');if(!local)connectionText='Activate AI to continue.'; } }
     finally {
+      if(generation!==connectionGeneration)return;
       connectionBusy = false; updateActions();
       if (!panel.hidden && health?.configured === false && health.status === 'loading local model' && connectionRetries++ < 20) connectionTimer = setTimeout(checkConnection, 3000);
     }
   }
   unlock.addEventListener('click', async () => {
-    if (!health?.configured || connectionBusy) return; const candidate = accessInput.value.trim(); if (!candidate) { accessInput.focus(); return; }
-    connectionBusy = true; connectionText = 'Unlocking chat…'; updateActions();
-    try { await api('/session', { candidate }); token = candidate; authenticated = true; try { sessionStorage.setItem(SESSION_STORE, token); } catch {} accessInput.value = ''; connection.open = false; connectionText = `Unlocked for this browser tab. Replies use ${local?'your local GPU':'hosted ZeroGPU; free quota and queues apply'}.`; question.focus(); }
-    catch (error) { authenticated = false; connectionText = error.message; }
-    finally { connectionBusy = false; updateActions(); }
+    if (!health?.configured || connectionBusy) return; const candidate = local?accessInput.value.trim():''; if (local&&!candidate) { accessInput.focus(); return; }
+    const generation=++connectionGeneration;connectionBusy = true; connectionText = local?'Unlocking chat…':'Activating AI…'; updateActions();
+    try { const session=await api(local?'/session':'/activate', { candidate });if(generation!==connectionGeneration)return;const access=local?candidate:session.token;if(typeof access!=='string'||!access||access.length>240)throw new Error('AI activation did not complete. Try again.');saveAccess(access);authenticated = true;accessInput.value = '';connection.open = false;connectionText = local?'Unlocked for this browser tab. Replies use your local GPU.':'AI is active in this browser. Replies use hosted ZeroGPU; free quota and queues apply.';question.focus(); }
+    catch (error) { if(generation===connectionGeneration){authenticated = false; connectionText = error.message;} }
+    finally { if(generation===connectionGeneration){connectionBusy = false; updateActions();} }
   });
   accessInput.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); unlock.click(); } });
   recheck.addEventListener('click', checkConnection);
-  lock.addEventListener('click', () => { for (const entry of entries.values()) entry.controller?.abort(); token = ''; authenticated = false; try { sessionStorage.removeItem(SESSION_STORE); } catch {} connection.open = true; connectionText = 'Chat locked. Enter the private access code to continue.'; updateActions(); });
+  lock.addEventListener('click', () => { ++connectionGeneration;connectionBusy=false;for (const entry of entries.values()) entry.controller?.abort(); saveAccess('');authenticated = false;connection.open = true;connectionText = local?'Chat locked. Enter the private access code to continue.':'AI is off in this browser. Activate AI whenever you want to chat.';updateActions(); });
+  window.addEventListener('storage',event=>{if(!local&&endpoint&&event.key===BROWSER_STORE){for(const entry of entries.values())entry.controller?.abort();try{token=localStorage.getItem(BROWSER_STORE)||'';}catch{token=event.newValue||'';}authenticated=false;checkConnection();}});
   async function submit(event) {
     event?.preventDefault(); const entry = entries.get(selected); if (!entry || entry.busy || !authenticated || !health?.configured || !entry.question.trim()) return;
     let messages, scope;
@@ -247,7 +253,7 @@ export function createResearchPanel({ onLayout = () => {}, onItemSelect = () => 
       entry.messages.push({ role: 'user', text: submitted, context }, { role: 'assistant', text: reply.text.slice(0, 10000), context, summarySource:reply.summarySource, references: Array.isArray(reply.references) ? reply.references.slice(0, 8) : [], calculations: Array.isArray(reply.calculations) ? reply.calculations.slice(0,3) : [] }); entry.messages = entry.messages.slice(-16);
     } catch (error) {
       if (!entry.question) entry.question = submitted; entry.error = error.name === 'AbortError' ? (local?'Reply stopped.':'Stopped waiting. The hosted request may continue until its time limit.') : error.message;
-      if (error.code === 'unauthorized') { authenticated = false; token = ''; connection.open = true; connectionText = 'The private access code needs to be entered again.'; try { sessionStorage.removeItem(SESSION_STORE); } catch {} }
+      if (error.code === 'unauthorized') { authenticated = false;saveAccess('');connection.open = true;connectionText = local?'The private access code needs to be entered again.':'Activate AI to continue.'; }
     } finally { entry.busy = false; entry.pending = null; entry.controller = null; persist(); if (entries.get(selected) === entry) render(); }
   }
   form.addEventListener('submit', submit); stop.addEventListener('click', () => { entries.get(selected)?.controller?.abort(); api('/cancel').catch(() => {}); });

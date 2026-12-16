@@ -1,8 +1,24 @@
 // Browser secrets never reach Hugging Face; provider secrets never reach browsers.
 const SITE = 'https://kaan-ozkan.github.io';
 const MAX_BODY = 128000, MAX_RESULT = 256000;
+const SESSION_TTL=30*86400000;
 const failure = (code, message) => ({error:{code,message}});
 function stageError(stage,cause) { const error=new Error('Hosted request failed');error.stage=stage;error.causeType=cause?.name;return error; }
+const hex=bytes=>Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
+async function sessionKey(env) {
+  return crypto.subtle.importKey('raw',new TextEncoder().encode(env.CHAT_ACCESS_SHA256),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
+}
+export async function browserSession(env,now=Date.now()) {
+  const body=`ai1.${now+SESSION_TTL}.${hex(crypto.getRandomValues(new Uint8Array(16)))}`;
+  const signature=await crypto.subtle.sign('HMAC',await sessionKey(env),new TextEncoder().encode('lusus-browser-session:'+body));
+  return body+'.'+hex(signature);
+}
+export async function validBrowserSession(token,env,now=Date.now()) {
+  const match=/^(ai1\.(\d{13})\.[a-f0-9]{32})\.([a-f0-9]{64})$/.exec(token);
+  if(!env.CHAT_ACCESS_SHA256||!match||Number(match[2])<=now||Number(match[2])>now+SESSION_TTL+60000)return false;
+  const signature=Uint8Array.from(match[3].match(/../g),byte=>parseInt(byte,16));
+  return crypto.subtle.verify('HMAC',await sessionKey(env),signature,new TextEncoder().encode('lusus-browser-session:'+match[1]));
+}
 export function spaceOrigin(value) {
   const url = new URL(value);
   if (url.protocol !== 'https:' || !/^[a-z0-9-]+\.hf\.space$/.test(url.hostname) || url.username || url.password || url.port || url.pathname !== '/' || url.search || url.hash) throw new Error('Invalid Space origin');
@@ -11,6 +27,7 @@ export function spaceOrigin(value) {
 export async function authorized(request, env) {
   const value=request.headers.get('Authorization') || '';
   if (!value.startsWith('Bearer ') || value.length>247 || !env.CHAT_ACCESS_SHA256) return false;
+  if(value.startsWith('Bearer ai1.'))return validBrowserSession(value.slice(7),env);
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value.slice(7)));
   const actual=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
   // Fixed-length, full comparison rather than an early-exiting string compare.
@@ -74,9 +91,15 @@ export default {
     const path=new URL(request.url).pathname;
     const configured=Boolean(env.HF_TOKEN&&env.HF_SPACE_URL&&env.LUSUS_BACKEND_TOKEN&&env.CHAT_ACCESS_SHA256&&env.LUSUS_ENABLED==='1');
     if(path==='/health'&&request.method==='GET')return reply(200,{service:'lusus',backend:'zerogpu',local:false,configured,status:configured?'ready':'ZeroGPU setup or activation is pending. Hosted inference is disabled; your local GPU is not used.'});
-    if(request.method!=='POST'||!['/session','/chat','/cancel'].includes(path))return reply(404,{});
+    if(request.method!=='POST'||!['/activate','/session','/chat','/cancel'].includes(path))return reply(404,{});
     if(!allowed)return reply(403,failure('origin','Use the auction dashboard.'));
-    if(!await authorized(request,env))return reply(401,failure('unauthorized','Enter your private Lusus access code.'));
+    if(path==='/activate') {
+      if(!configured)return reply(503,failure('hosting_disabled','Hosted AI is temporarily unavailable. Try again later.'));
+      if(!request.headers.get('Content-Type')?.startsWith('application/json')||Number(request.headers.get('Content-Length'))>256)return reply(400,failure('invalid_request','Invalid activation request.'));
+      await request.body?.cancel();
+      return reply(200,{authenticated:true,token:await browserSession(env)});
+    }
+    if(!await authorized(request,env))return reply(401,failure('unauthorized','Activate AI to continue.'));
     if(path==='/session')return reply(200,{authenticated:true});
     if(path==='/cancel')return reply(200,{cancelled:false,message:'Stopped waiting. A queued or running hosted request may continue until its time limit.'});
     if(!configured)return reply(503,failure('hosting_disabled','ZeroGPU setup or activation is pending. No local or paid fallback is used.'));

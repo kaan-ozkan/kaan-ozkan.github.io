@@ -81,13 +81,15 @@ try {
       markets:Object.fromEntries(Object.entries(latest.markets).map(([name,market])=>[name,market.snapshot]))});
   });
   await context.route('**/data/catalog.json*',route=>responseFor(route,{schemaVersion:1,items:latest.items}));
-  const chatRequests=[];let busyFailure=false,chatConfigured=true;
+  const chatRequests=[];let busyFailure=false,chatConfigured=true,activationCount=0;
+  const browserToken='ai1.controlled-browser-session';
   await context.route('**/assets/research-config.json*',route=>route.fulfill({json:{endpoint:chatEndpoint}}));
   await context.route(chatEndpoint+'/**',async route=>{
     const path=new URL(route.request().url()).pathname;
     if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type,Authorization'}});
     if(path==='/health')return route.fulfill({json:{service:'lusus',configured:chatConfigured,model:'lusus-test',backend:hostedChat?'zerogpu':'local',nativeSearch:false}});
-    if(route.request().headers().authorization!=='Bearer controlled-private-code')return route.fulfill({status:401,json:{error:{code:'unauthorized',message:'Incorrect private access code.'}}});
+    if(path==='/activate'&&hostedChat){activationCount++;return route.fulfill({json:{authenticated:true,token:browserToken}});}
+    if(route.request().headers().authorization!==`Bearer ${hostedChat?browserToken:'controlled-private-code'}`)return route.fulfill({status:401,json:{error:{code:'unauthorized',message:hostedChat?'Activate AI to continue.':'Incorrect private access code.'}}});
     if(path==='/session')return route.fulfill({json:{authenticated:true}});
     assert.equal(path,'/chat');chatRequests.push(route.request().postDataJSON());
     if(busyFailure)return route.fulfill({status:429,json:{error:{code:'busy',message:'Lusus is answering another question. No cloud fallback is enabled.'}}});
@@ -303,9 +305,16 @@ try {
   await oily.locator('[data-research-id="6358"]').click();
   const research=page.locator('#arb-research-panel');await research.waitFor({state:'visible'});
   await page.waitForFunction(()=>document.querySelector('#arb-research-panel [role="status"]')?.textContent.startsWith('Market context ready'));
-  await research.getByLabel('Private Lusus access code').fill('wrong');await research.getByRole('button',{name:'Unlock chat'}).click();
-  await research.getByText('Incorrect private access code.').waitFor();
-  await research.getByLabel('Private Lusus access code').fill('controlled-private-code');await research.getByRole('button',{name:'Unlock chat'}).click();
+  if(hostedChat) {
+    assert.ok(await research.getByLabel('Private Lusus access code').isHidden());
+    await research.getByRole('button',{name:'Activate AI',exact:true}).click();
+    await research.getByText('AI active · ZeroGPU',{exact:true}).waitFor();
+    assert.equal(activationCount,1);assert.equal(chatRequests.length,0,'Activation must not generate an AI reply');
+  } else {
+    await research.getByLabel('Private Lusus access code').fill('wrong');await research.getByRole('button',{name:'Unlock chat'}).click();
+    await research.getByText('Incorrect private access code.').waitFor();
+    await research.getByLabel('Private Lusus access code').fill('controlled-private-code');await research.getByRole('button',{name:'Unlock chat'}).click();
+  }
   await research.getByLabel('Ask Lusus about this item').fill('Does alchemy demand justify this flip?');
   await setControl(page,'arb-route','neutral-alliance');
   await page.waitForFunction(()=>document.querySelector('[aria-label="Prepared research prompt"]')?.value.includes('Blackwater → Alliance'));
@@ -326,7 +335,7 @@ try {
   assert.match(await research.getByRole('log').innerText(),/Blackmouth Oil/);
   if(hostedChat) {
     assert.ok(await research.getByText('Open the local dashboard ↗').isHidden());
-    assert.ok(await research.getByText('Lusus connected · ZeroGPU',{exact:true}).count());
+    assert.ok(await research.getByText('AI active · ZeroGPU',{exact:true}).count());
   }
   assert.ok(await research.locator('.arb-chat-calculations').first().evaluate(node=>node.open));
   assert.match(await research.locator('.arb-chat-calculations').first().innerText(),/Max\. zero-margin buy/);
@@ -463,6 +472,18 @@ try {
   await restoredChat.locator('#arb-item-research-action button').click();
   await restoredChat.waitForFunction(()=>document.querySelectorAll('#arb-research-panel .arb-chat-assistant').length===2);
   assert.equal(await restoredChat.locator('#arb-research-panel .arb-chat-assistant').count(),2,'Real conversations must survive reload');
+  if(hostedChat) {
+    const restoredPanel=restoredChat.locator('#arb-research-panel');
+    await restoredPanel.getByText('AI active · ZeroGPU',{exact:true}).waitFor();
+    assert.equal(activationCount,1,'A new tab must restore activation without another click');
+    await restoredPanel.locator('.arb-chat-connection > summary').click();
+    await restoredPanel.getByRole('button',{name:'Deactivate AI',exact:true}).click();
+    assert.equal(await restoredChat.evaluate(()=>localStorage.getItem('forever-lusus-browser-session-v1')),null);
+    assert.ok(await restoredPanel.getByRole('button',{name:'Ask Lusus',exact:true}).isDisabled());
+    await restoredPanel.getByRole('button',{name:'Activate AI',exact:true}).click();
+    await restoredPanel.getByText('AI active · ZeroGPU',{exact:true}).waitFor();
+    assert.equal(activationCount,2);
+  }
   await restoredChat.close();
   await page.locator('[data-close-item="14342"]').click();
   assert.equal(await page.locator('a[data-item-tab="14342"]').count(),0);
@@ -555,7 +576,21 @@ try {
   assert.equal(await page.locator('.panel.active').getAttribute('id'),'panel-ballin');
   await page.locator('#tab-cem').click();assert.equal(await page.locator('.panel.active').getAttribute('id'),'panel-cem');
 
-  // Missing credentials are an explicit setup state; the UI cannot fake a reply.
+  if(hostedChat) {
+    const callsBeforeRecovery=chatRequests.length;
+    await page.evaluate(()=>localStorage.setItem('forever-lusus-browser-session-v1','expired-browser-session'));
+    await page.goto('http://127.0.0.1:8765/?test=expired#arbitrage/item/6358');
+    await page.locator('#arb-item-research-action button').click();
+    const recovery=page.locator('#arb-research-panel');
+    await recovery.getByRole('button',{name:'Activate AI',exact:true}).waitFor();
+    await page.waitForFunction(()=>localStorage.getItem('forever-lusus-browser-session-v1')===null);
+    assert.ok(await recovery.getByRole('button',{name:'Ask Lusus',exact:true}).isDisabled());
+    await recovery.getByRole('button',{name:'Activate AI',exact:true}).click();
+    await recovery.getByText('AI active · ZeroGPU',{exact:true}).waitFor();
+    assert.equal(chatRequests.length,callsBeforeRecovery,'Restoring activation must not generate a reply');
+  }
+
+  // Unavailable hosting is an explicit setup state; the UI cannot fake a reply.
   chatConfigured=false;const callsBeforeSetup=chatRequests.length;
   await page.goto('http://127.0.0.1:8765/?test=setup#arbitrage/item/6358');
   await page.locator('#arb-item-research-action button').click();

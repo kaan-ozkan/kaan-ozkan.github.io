@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker,{authorized,callSpace,completed,spaceOrigin} from '../ops/lusus-zerogpu/worker.js';
+import worker,{authorized,callSpace,completed,spaceOrigin,browserSession,validBrowserSession} from '../ops/lusus-zerogpu/worker.js';
 
 const endpoint='https://forever-lusus.kozkan5624.workers.dev';
 const origin='https://kaan-ozkan.github.io';
@@ -43,4 +43,33 @@ test('redirects are rejected with no credential forwarding using the supported W
  const calls=[];
  await assert.rejects(()=>callSpace(env,payload,async(url,options)=>{calls.push({url,options});return new Response(null,{status:302,headers:{Location:'https://evil.example'}});}),error=>error.stage==='queue_http_302');
  assert.equal(calls.length,1);assert.equal(calls[0].options.redirect,'manual');
+});
+
+test('one-click activation creates a browser session without returning provider or master secrets',async()=>{
+ const original=globalThis.fetch;globalThis.fetch=()=>assert.fail('Activation must not call an AI provider');
+ try {
+  const response=await worker.fetch(request('/activate',{}, {Authorization:''}),env);
+  assert.equal(response.status,200);const data=await response.json();assert.equal(data.authenticated,true);
+  assert.equal(await authorized(request('/session',{}, {Authorization:'Bearer '+data.token}),env),true);
+  assert.equal((await worker.fetch(request('/session',{}, {Authorization:'Bearer '+data.token}),env)).status,200);
+  for(const secret of [env.HF_TOKEN,env.LUSUS_BACKEND_TOKEN,env.CHAT_ACCESS_SHA256])assert.ok(!JSON.stringify(data).includes(secret));
+ } finally {globalThis.fetch=original;}
+});
+
+test('activation respects the pinned site and disabled service, even without a password',async()=>{
+ assert.equal((await worker.fetch(request('/activate',{}, {Origin:'https://evil.example'}),env)).status,403);
+ const missing=new Request(endpoint+'/activate',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+ assert.equal((await worker.fetch(missing,env)).status,403);
+ assert.equal((await worker.fetch(request('/activate'),{...env,LUSUS_ENABLED:'0'})).status,503);
+ assert.equal((await worker.fetch(request('/chat',payload,{Authorization:''}),env)).status,401);
+});
+
+test('remembered browser sessions reject tampering, expiry, wrong keys, and unissued tokens',async()=>{
+ const now=Date.now(),token=await browserSession(env,now);
+ assert.equal(await validBrowserSession(token,env,now+29*86400000),true);
+ assert.equal(await validBrowserSession(token,env,now+30*86400000),false);
+ assert.equal(await validBrowserSession(token,{...env,CHAT_ACCESS_SHA256:'different-key'},now),false);
+ const parts=token.split('.');parts[2]='f'.repeat(32);assert.equal(await validBrowserSession(parts.join('.'),env,now),false);
+ parts[1]=String(now+60*86400000);assert.equal(await validBrowserSession(parts.join('.'),env,now),false);
+ assert.equal(await validBrowserSession('ai1.fake',env,now),false);
 });

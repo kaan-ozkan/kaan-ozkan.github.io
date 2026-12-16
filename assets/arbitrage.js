@@ -1,9 +1,9 @@
-import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261216-lusus12';
-import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261216-lusus12';
-import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261216-lusus12';
-import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261216-lusus12';
-import { priceHistory, salesHistory } from './history-model.js?v=20261216-lusus12';
-import { neutralGap, matchesNeutralGap, nearPriceDepth, meetsNearMinimum, sortNeutralGaps, validPriceBook } from './market-depth.js?v=20261216-lusus12';
+import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261216-lusus13';
+import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261216-lusus13';
+import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261216-lusus13';
+import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261216-lusus13';
+import { priceHistory, salesHistory } from './history-model.js?v=20261216-lusus13';
+import { neutralGap, matchesNeutralGap, nearPriceDepth, meetsNearMinimum, sortNeutralGaps, validPriceBook } from './market-depth.js?v=20261216-lusus13';
 
 const $ = id => document.getElementById(id);
 const HOUR = 3600000;
@@ -96,7 +96,7 @@ function syncResearchSelection() {
 async function openItemResearch(id = null, trigger = null) {
   if (!snapshot) return;
   try {
-    researchLoader ||= import('./item-research.js?v=20261216-lusus12');
+    researchLoader ||= import('./item-research.js?v=20261216-lusus13');
     const module = await researchLoader;
     researchPanel ||= module.createResearchPanel({ onLayout: () => window.dispatchEvent(new Event('resize')), onItemSelect: syncResearchSelection, onRouteSelect: route=>{ $('arb-route').value=route;$('arb-route').dispatchEvent(new Event('change')); } });
     const selected = id ?? 0;
@@ -688,7 +688,7 @@ async function runSimulation(event) {
       input.history = historyForSimulation;
     }
     if (request !== simulationRequest) return;
-    const worker = new Worker('assets/simulation-worker.js?v=20261216-lusus12', { type: 'module' }); simulationWorker = worker;
+    const worker = new Worker('assets/simulation-worker.js?v=20261216-lusus13', { type: 'module' }); simulationWorker = worker;
     worker.onmessage = async ({ data }) => {
       if (request !== simulationRequest) return;
       worker.terminate(); simulationWorker = null; $('sim-run').disabled = false; $('sim-cancel').hidden = true;
