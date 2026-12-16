@@ -1,4 +1,4 @@
-import { formatTime, formatEstimate, moneyText } from './ui-money.js?v=20261216-gemini10';
+import { formatTime, formatEstimate, moneyText } from './ui-money.js?v=20261216-lusus11';
 export const MARKET_COLORS = { alliance: '#80b9ed', horde: '#e39196', neutral: '#d9bd70' };
 export const MARKET_LABELS = { alliance: 'Alliance', horde: 'Horde', neutral: 'Blackwater' };
 const SVG = 'http://www.w3.org/2000/svg';
@@ -19,7 +19,8 @@ export function drawHistory(host, series, { metric = 'ask', labels = MARKET_LABE
   const W = Math.max(300, Math.round(host.clientWidth - 16) || 1000), H = W < 600 ? 250 : 285, left = 96, right = 18, top = 18, bottom = 42;
   const x = t => left + (t - minT) / (maxT - minT || 1) * (W - left - right);
   const y = value => top + (max - value) / (max - min || 1) * (H - top - bottom);
-  const svg = element('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${metric === 'ask' ? 'Unit buyout price' : metric} history across markets` });
+  const metricLabel = metric === 'ask' ? 'Unit buyout price' : metric === 'sales' || metric === 'vol24' ? 'Estimated units sold per day' : metric;
+  const svg = element('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${metricLabel} history across markets` });
   const title = element('title', {}, 'All three markets. Use the pointer to inspect an observation.'); svg.append(title);
   for (let i = 0; i < 5; i++) {
     const value = min + (max - min) * i / 4, py = y(value);
@@ -48,8 +49,13 @@ export function drawHistory(host, series, { metric = 'ask', labels = MARKET_LABE
   let pending;
   svg.addEventListener('pointermove', event => {
     if (pending) cancelAnimationFrame(pending);
-    const rect = svg.getBoundingClientRect(), px = (event.clientX - rect.left) / rect.width * W;
+    // SVG's default meet scaling can letterbox when CSS limits its height.
+    // The screen transform accounts for that padding, scroll, and browser zoom.
     pending = requestAnimationFrame(() => {
+      if (!svg.isConnected) return;
+      const transform = svg.getScreenCTM(); if (!transform) return;
+      const pointer = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse()), px = pointer.x;
+      if (px < left || px > W-right || pointer.y < top || pointer.y > H-bottom) { tooltip.hidden=true;crosshair.setAttribute('visibility','hidden');return; }
       const t = minT + Math.max(0, Math.min(1, (px - left) / (W - left - right))) * (maxT - minT);
       crosshair.setAttribute('x1', Math.max(left, Math.min(W - right, px))); crosshair.setAttribute('x2', Math.max(left, Math.min(W - right, px))); crosshair.setAttribute('visibility', 'visible');
       tooltip.replaceChildren(); tooltip.hidden = false;
@@ -57,8 +63,16 @@ export function drawHistory(host, series, { metric = 'ask', labels = MARKET_LABE
       for (const [name, points] of entries) {
         if (!points.length) continue;
         const point = points.reduce((closest, p) => Math.abs(p.t - t) < Math.abs(closest.t - t) ? p : closest);
-        const row = document.createElement('span'); row.style.color = MARKET_COLORS[name]; row.textContent = `${labels[name]}: ${metric === 'ask' ? moneyText(point[metric]) : formatEstimate(point[metric])} · ${formatTime(point.t)} (nearest)`; tooltip.append(row);
+        const row = document.createElement('span'); row.style.color = MARKET_COLORS[name]; row.textContent = `${labels[name]}: ${metric === 'ask' ? moneyText(point[metric]) : formatEstimate(point[metric])}${metric === 'sales' ? ' units / day' : ''} · ${formatTime(point.t)} (nearest)${metric === 'sales' && Number.isFinite(point.coverage) ? ` · ${point.coverage}h coverage` : ''}${point.daily ? ' · daily summary' : ''}`; tooltip.append(row);
       }
+      const bounds = host.getBoundingClientRect(), offset = 14;
+      const cursorX = event.clientX - bounds.left, cursorY = event.clientY - bounds.top;
+      let tx = cursorX + offset, ty = cursorY + offset;
+      if (tx + tooltip.offsetWidth > host.clientWidth - 8) tx = cursorX - tooltip.offsetWidth - offset;
+      if (ty + tooltip.offsetHeight > host.clientHeight - 8) ty = cursorY - tooltip.offsetHeight - offset;
+      tooltip.style.left = `${Math.max(8, Math.min(host.clientWidth - tooltip.offsetWidth - 8, tx))}px`;
+      tooltip.style.top = `${Math.max(8, Math.min(host.clientHeight - tooltip.offsetHeight - 8, ty))}px`;
+      tooltip.style.right = 'auto';
     });
   });
   svg.addEventListener('pointerleave', () => { if (pending) cancelAnimationFrame(pending); tooltip.hidden = true; crosshair.setAttribute('visibility', 'hidden'); });

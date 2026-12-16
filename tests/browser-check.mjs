@@ -78,18 +78,19 @@ try {
       markets:Object.fromEntries(Object.entries(latest.markets).map(([name,market])=>[name,market.snapshot]))});
   });
   await context.route('**/data/catalog.json*',route=>responseFor(route,{schemaVersion:1,items:latest.items}));
-  const chatRequests=[];let quotaFailure=false,chatConfigured=true;
-  await context.route('**/assets/research-config.json*',route=>route.fulfill({json:{endpoint:'https://forever-item-research.kozkan5624.workers.dev'}}));
-  await context.route('https://forever-item-research.kozkan5624.workers.dev/**',async route=>{
+  const chatRequests=[];let busyFailure=false,chatConfigured=true;
+  await context.route('**/assets/research-config.json*',route=>route.fulfill({json:{endpoint:'http://127.0.0.1:8766'}}));
+  await context.route('http://127.0.0.1:8766/**',async route=>{
     const path=new URL(route.request().url()).pathname;
     if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type,Authorization'}});
-    if(path==='/health')return route.fulfill({json:{service:'forever-item-research',configured:chatConfigured,model:'gemini-3.1-flash-lite',nativeSearch:false}});
+    if(path==='/health')return route.fulfill({json:{service:'lusus',configured:chatConfigured,model:'lusus-local',nativeSearch:false}});
     if(route.request().headers().authorization!=='Bearer controlled-private-code')return route.fulfill({status:401,json:{error:{code:'unauthorized',message:'Incorrect private access code.'}}});
     if(path==='/session')return route.fulfill({json:{authenticated:true}});
     assert.equal(path,'/chat');chatRequests.push(route.request().postDataJSON());
-    if(quotaFailure)return route.fulfill({status:429,json:{error:{code:'quota_exhausted',message:'Free Gemini quota exhausted. No paid fallback is enabled.'}}});
+    if(busyFailure)return route.fulfill({status:429,json:{error:{code:'busy',message:'Lusus is answering another question. No cloud fallback is enabled.'}}});
     await delay(100);
-    return route.fulfill({json:{text:'**Watch**: Oily Blackmouth is used for Blackmouth Oil [1]. Check the 10 cheap units before buying. <img src=x onerror=alert(1)>',model:'gemini-3.1-flash-lite',references:[{title:'ForeverDB item reference',url:'https://foreverdb.net/item/6358',checkedAt:new Date(now).toISOString()}]}});
+    const request=chatRequests.at(-1),cut=Math.floor(80*(request.fee??.05));
+    return route.fulfill({json:{text:'**Watch**: Oily Blackmouth is used for Blackmouth Oil [1]. Check the 10 cheap units before buying. <img src=x onerror=alert(1)>',model:'lusus-local',calculations:[{itemId:6358,name:'Oily Blackmouth',route:request.route,buyCopper:40,targetCopper:80,netCopper:80-cut-40,maxBreakEvenBuyCopper:80-cut,nearAskUnits:10,totalListed:400,sellSnapshot:now}],references:[{title:'ForeverDB item reference',url:'https://foreverdb.net/item/6358',checkedAt:new Date(now).toISOString()}]}});
   });
   await context.route('**/data/history/*',route=>{
     const match=/\/(\d+)\.json(?:\.gz)?$/.exec(new URL(route.request().url()).pathname);
@@ -169,15 +170,31 @@ try {
   const toggle=page.locator('#arb-rows button[data-inline-history="3427"]');
   await toggle.click();
   const inline=page.locator('#arb-inline-opportunities-3427');
-  await inline.locator('svg').waitFor();
+  await inline.locator('.arb-chart:not(.arb-sales-chart) svg').waitFor();
   await page.waitForFunction(()=>!document.querySelector('#arb-inline-opportunities-3427 [role="status"]').textContent.includes('Loading'));
   assert.equal(await inline.locator('[data-inline-control="range"]').inputValue(),'24');
   assert.equal(await inline.locator('[data-inline-control="interval"]').inputValue(),'1');
   assert.equal(externalDetails.length,3);assert.ok(externalDetails.every(call=>call.hours===24));
   assert.equal(await page.evaluate(()=>location.hash),listHash);
   assert.equal(await page.locator('[data-item-tab]').count(),itemTabsBefore);
-  assert.equal(await inline.locator('.arb-chart-legend span').count(),3);
-  await inline.locator('[data-inline-control="range"]').selectOption('168');
+  assert.equal(await inline.locator('.arb-chart:not(.arb-sales-chart) .arb-chart-legend span').count(),3);
+  assert.equal(await inline.locator('.arb-sales-chart .arb-chart-legend span').count(),3);
+  assert.ok(await inline.locator('.arb-sales-chart svg[aria-label*="Estimated units sold"]').count());
+  // Force SVG letterboxing to reproduce the reported pointer/crosshair mismatch.
+  await inline.locator('.arb-chart:not(.arb-sales-chart) svg').evaluate(svg=>{svg.style.height='230px';svg.style.width='100%';});
+  const hoverSvg=inline.locator('.arb-chart:not(.arb-sales-chart) svg');
+  await hoverSvg.scrollIntoViewIfNeeded();const hoverBox=await hoverSvg.boundingBox();
+  const mouseX=hoverBox.x+hoverBox.width*.43,mouseY=hoverBox.y+hoverBox.height*.5;
+  await page.mouse.move(mouseX,mouseY);
+  await page.waitForFunction(()=>document.querySelector('#arb-inline-opportunities-3427 .arb-chart-tooltip:not([hidden])'));
+  const actualX=await hoverSvg.evaluate(svg=>{const line=svg.querySelector('[stroke-dasharray]');return new DOMPoint(Number(line.getAttribute('x1')),0).matrixTransform(svg.getScreenCTM()).x;});
+  assert.ok(Math.abs(actualX-mouseX)<1,'Hover crosshair must follow the pointer under SVG letterboxing');
+  const tip=await inline.locator('.arb-chart:not(.arb-sales-chart) .arb-chart-tooltip').boundingBox();
+  assert.ok(Math.abs(tip.x-mouseX)<400,'Tooltip must follow the pointer rather than stick to the right edge');
+  await page.mouse.move(hoverBox.x+2,hoverBox.y+2);
+  await page.waitForFunction(()=>document.querySelector('#arb-inline-opportunities-3427 .arb-chart-tooltip').hidden);
+  await inline.getByRole('button',{name:'7 days',exact:true}).click();
+  assert.equal(await inline.locator('[data-inline-control="range"]').inputValue(),'168');
   await page.waitForFunction(()=>document.querySelector('#arb-inline-opportunities-3427 [role="status"]').textContent.includes('Hourly prices') && !document.querySelector('#arb-inline-opportunities-3427 [role="status"]').textContent.includes('Loading'));
   assert.equal(externalDetails.length,6);
   await inline.locator('[data-inline-control="interval"]').selectOption('24');
@@ -186,12 +203,12 @@ try {
   await page.setViewportSize({width:390,height:844});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   await page.waitForTimeout(150);
-  const chartBox=await inline.locator('.arb-chart').boundingBox();assert.ok(chartBox.width<390,'Inline chart must fit the visible mobile table viewport');
+  const chartBox=await inline.locator('.arb-chart').first().boundingBox();assert.ok(chartBox.width<390,'Inline chart must fit the visible mobile table viewport');
   await page.screenshot({path:'.local/inline-history-mobile.png',fullPage:true});
   await page.setViewportSize({width:1440,height:1000});await page.waitForTimeout(150);
   await page.screenshot({path:'.local/inline-history-desktop.png'});
   await toggle.click();assert.equal(await inline.count(),0);
-  await toggle.click();await inline.locator('svg').waitFor();
+  await toggle.click();await inline.locator('.arb-chart:not(.arb-sales-chart) svg').waitFor();
   await page.waitForFunction(()=>!document.querySelector('#arb-inline-opportunities-3427 [role="status"]').textContent.includes('Loading'));
   assert.equal(externalDetails.length,6,'Reopening should reuse cached history');
   await toggle.click();
@@ -278,10 +295,10 @@ try {
   await oily.locator('[data-research-id="6358"]').click();
   const research=page.locator('#arb-research-panel');await research.waitFor({state:'visible'});
   await page.waitForFunction(()=>document.querySelector('#arb-research-panel [role="status"]')?.textContent.startsWith('Market context ready'));
-  await research.getByLabel('Private chat access code').fill('wrong');await research.getByRole('button',{name:'Unlock chat'}).click();
+  await research.getByLabel('Private Lusus access code').fill('wrong');await research.getByRole('button',{name:'Unlock chat'}).click();
   await research.getByText('Incorrect private access code.').waitFor();
-  await research.getByLabel('Private chat access code').fill('controlled-private-code');await research.getByRole('button',{name:'Unlock chat'}).click();
-  await research.getByLabel('Ask Gemini about this item').fill('Does alchemy demand justify this flip?');
+  await research.getByLabel('Private Lusus access code').fill('controlled-private-code');await research.getByRole('button',{name:'Unlock chat'}).click();
+  await research.getByLabel('Ask Lusus about this item').fill('Does alchemy demand justify this flip?');
   await setControl(page,'arb-route','neutral-alliance');
   await page.waitForFunction(()=>document.querySelector('[aria-label="Prepared research prompt"]')?.value.includes('Blackwater → Alliance'));
   assert.match(await research.getByLabel('Prepared research prompt').inputValue(),/Selected destination AH cut: 5%/);
@@ -290,7 +307,7 @@ try {
   const prepared=await research.getByLabel('Prepared research prompt').inputValue();
   assert.match(prepared,/400 total units listed/);assert.match(prepared,/exactly 10 units/);assert.match(prepared,/Use supplied item references/);
   const pageCount=context.pages().length,urlBeforeChat=page.url();
-  await research.getByRole('button',{name:'Ask Gemini',exact:true}).click();
+  await research.getByRole('button',{name:'Ask Lusus',exact:true}).click();
   assert.ok(await research.getByRole('button',{name:'Stop',exact:true}).isVisible());
   // Reopening a busy item must retain its request and receive its actual reply.
   await research.getByRole('button',{name:'Close item research'}).click();
@@ -299,18 +316,20 @@ try {
   assert.equal(context.pages().length,pageCount);assert.equal(page.url(),urlBeforeChat);
   assert.equal(chatRequests.length,1);assert.equal(chatRequests[0].itemId,6358);assert.equal(chatRequests[0].messages.length,1);
   assert.match(await research.getByRole('log').innerText(),/Blackmouth Oil/);
+  assert.ok(await research.locator('.arb-chat-calculations').first().evaluate(node=>node.open));
+  assert.match(await research.locator('.arb-chat-calculations').first().innerText(),/Max\. zero-margin buy/);
   assert.equal(await research.getByRole('log').locator('img').count(),0,'Model HTML must remain inert text');
   assert.equal(await research.locator('.arb-chat-text a').getAttribute('href'),'https://foreverdb.net/item/6358');
-  await research.getByLabel('Ask Gemini about this item').fill('How many units?');
-  await research.getByLabel('Ask Gemini about this item').press('Enter');
+  await research.getByLabel('Ask Lusus about this item').fill('How many units?');
+  await research.getByLabel('Ask Lusus about this item').press('Enter');
   await page.waitForFunction(()=>document.querySelectorAll('.arb-chat-assistant').length===2);
   assert.equal(chatRequests[1].messages.length,3);assert.equal(chatRequests[1].messages[1].role,'assistant');
-  quotaFailure=true;await research.getByLabel('Ask Gemini about this item').fill('What if the price falls?');
-  await research.getByRole('button',{name:'Ask Gemini',exact:true}).click();
-  await research.getByRole('alert').waitFor();assert.match(await research.getByRole('alert').innerText(),/Free Gemini quota exhausted/);
+  busyFailure=true;await research.getByLabel('Ask Lusus about this item').fill('What if the price falls?');
+  await research.getByRole('button',{name:'Ask Lusus',exact:true}).click();
+  await research.getByRole('alert').waitFor();assert.match(await research.getByRole('alert').innerText(),/Lusus is answering another question/);
   assert.equal(await research.locator('.arb-chat-assistant').count(),2,'Quota error cannot produce an invented assistant reply');
-  assert.equal(await research.getByLabel('Ask Gemini about this item').inputValue(),'What if the price falls?');quotaFailure=false;
-  await research.getByLabel('Ask Gemini about this item').fill('Does alchemy demand justify this flip?');
+  assert.equal(await research.getByLabel('Ask Lusus about this item').inputValue(),'What if the price falls?');busyFailure=false;
+  await research.getByLabel('Ask Lusus about this item').fill('Does alchemy demand justify this flip?');
   await research.locator('.arb-research-preview summary').click();
   await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('Clipboard denied for acceptance check');}}}));
   await research.getByRole('button',{name:'Copy item briefing'}).click();
@@ -319,7 +338,7 @@ try {
   await page.screenshot({path:'.local/research-desktop.png'});
   await page.setViewportSize({width:390,height:844});
   assert.ok((await research.boundingBox()).width<=390);await page.screenshot({path:'.local/research-mobile.png'});
-  await research.getByLabel('Ask Gemini about this item').press('Escape');assert.equal(await research.isVisible(),false);
+  await research.getByLabel('Ask Lusus about this item').press('Escape');assert.equal(await research.isVisible(),false);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Comparison and depth controls must wrap on mobile');
   await page.screenshot({path:'.local/market-depth-mobile.png',fullPage:true});
   await page.setViewportSize({width:1440,height:1000});
@@ -362,13 +381,13 @@ try {
   // All markets supports the same keyboard disclosure, with local-history
   // fallback and an explicit retry when provider history temporarily fails.
   await page.locator('#arb-market-rows button[data-inline-history="3427"]').press('Enter');
-  const marketInline=page.locator('#arb-inline-market-3427');await marketInline.locator('svg').waitFor();
+  const marketInline=page.locator('#arb-inline-market-3427');await marketInline.locator('.arb-chart:not(.arb-sales-chart) svg').waitFor();
   await marketInline.getByRole('button',{name:'Close chart'}).click();assert.equal(await marketInline.count(),0);
   inlineFailure=true;
   await page.locator('#arb-market-rows button[data-inline-history="14342"]').click();
   const fallback=page.locator('#arb-inline-market-14342');
   await page.waitForFunction(()=>document.querySelector('#arb-inline-market-14342 [role="status"]')?.textContent.includes('3 history source(s) unavailable'));
-  assert.equal(await fallback.locator('.arb-chart-legend span').count(),3);
+  assert.equal(await fallback.locator('.arb-chart:not(.arb-sales-chart) .arb-chart-legend span').count(),3);
   assert.ok(await fallback.locator('svg path').count()>0,'Collected history must remain visible during a provider outage');
   inlineFailure=false;
   await fallback.getByRole('button',{name:'Retry history'}).click();
@@ -388,7 +407,15 @@ try {
   assert.equal(await page.locator('#arb-research-panel .arb-chat-assistant').count(),0,'Each item has its own conversation');
   await page.locator('#arb-research-panel [data-research-item="6358"]').click();
   assert.equal(await page.locator('#arb-research-panel .arb-chat-assistant').count(),2);
-  assert.equal(await page.locator('#arb-research-panel').getByLabel('Ask Gemini about this item').inputValue(),'Does alchemy demand justify this flip?');
+  assert.equal(await page.locator('#arb-research-panel').getByLabel('Ask Lusus about this item').inputValue(),'Does alchemy demand justify this flip?');
+  await page.getByRole('button',{name:'Close item research'}).click();
+  await page.locator('#arb-research-action button').click();
+  await page.waitForFunction(()=>document.querySelector('#arb-research-panel h3')?.textContent==='Market advice');
+  await page.locator('#arb-research-panel').getByLabel('Ask Lusus about this item').fill('What opportunities stand out in the latest snapshot?');
+  await page.locator('#arb-research-panel').getByRole('button',{name:'Ask Lusus',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#arb-research-panel .arb-chat-assistant'));
+  assert.equal(chatRequests.at(-1).scope,'market');assert.equal(chatRequests.at(-1).itemId,null);
+  assert.match(chatRequests.at(-1).briefing,/Browser snapshot:/);assert.equal(JSON.parse(chatRequests.at(-1).briefing).itemId,0);
   await page.getByRole('button',{name:'Close item research'}).click();
   assert.ok(await page.locator('a[data-item-tab="3427"]').count()>0);
   for(const market of ['alliance','horde','neutral']) assert.ok(await page.locator(`#arb-view-item [data-market="${market}"]`).count()>0);
@@ -510,8 +537,8 @@ try {
   chatConfigured=false;const callsBeforeSetup=chatRequests.length;
   await page.goto('http://127.0.0.1:8765/?test=setup#arbitrage/item/6358');
   await page.locator('#arb-item-research-action button').click();
-  await page.getByText('One-time setup is needed:',{exact:false}).waitFor();
-  assert.ok(await page.getByRole('button',{name:'Ask Gemini',exact:true}).isDisabled());
+  await page.getByText('Lusus is not ready yet.',{exact:false}).waitFor();
+  assert.ok(await page.getByRole('button',{name:'Ask Lusus',exact:true}).isDisabled());
   assert.equal(chatRequests.length,callsBeforeSetup);
   await page.getByRole('button',{name:'Close item research'}).click();
 
@@ -521,7 +548,7 @@ try {
   await page.waitForFunction(()=>/unavailable|first snapshot|not published|could not|failed/i.test(document.getElementById('arb-status').textContent));
   assert.equal(await page.locator('#arb-rows a[data-item-id]').count(),0);
   assert.deepEqual(errors,[]);
-  console.log('Browser checks passed: lazy loading, refresh, independent sell-price/profit filters, market sorts/depth, outlier handling, item tabs/history, authenticated in-site Gemini conversations/follow-ups/persistence, quota/setup errors, mobile layout, simulation and timers.');
+  console.log('Browser checks passed: lazy loading, refresh, independent sell-price/profit filters, market sorts/depth, outlier handling, item tabs/history, authenticated in-site Lusus conversations/follow-ups/persistence, quota/setup errors, mobile layout, simulation and timers.');
 } catch(error) {
   const page=browser?.contexts()[0]?.pages()[0];
   if(page) {

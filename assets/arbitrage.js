@@ -1,9 +1,9 @@
-import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261216-gemini10';
-import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261216-gemini10';
-import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261216-gemini10';
-import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261216-gemini10';
-import { priceHistory } from './history-model.js?v=20261216-gemini10';
-import { neutralGap, matchesNeutralGap, nearPriceDepth, meetsNearMinimum, sortNeutralGaps, validPriceBook } from './market-depth.js?v=20261216-gemini10';
+import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261216-lusus11';
+import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261216-lusus11';
+import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261216-lusus11';
+import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261216-lusus11';
+import { priceHistory, salesHistory } from './history-model.js?v=20261216-lusus11';
+import { neutralGap, matchesNeutralGap, nearPriceDepth, meetsNearMinimum, sortNeutralGaps, validPriceBook } from './market-depth.js?v=20261216-lusus11';
 
 const $ = id => document.getElementById(id);
 const HOUR = 3600000;
@@ -51,14 +51,20 @@ function itemLink(row, { small = false } = {}) {
 function researchButton(id = null) {
   const button = create('button', 'arb-research-button'); button.type = 'button';
   if (id) button.dataset.researchId = id;
-  button.setAttribute('aria-label', id ? `Research ${item(id).name} with Gemini` : 'Open item research');
-  button.title = 'Research with Gemini';
-  const logo = create('img'); logo.src = 'assets/gemini-mark.png'; logo.width = 18; logo.height = 18; logo.alt = ''; logo.loading = 'lazy'; button.append(logo);
+  button.setAttribute('aria-label', id ? `Research ${item(id).name} with Lusus` : 'Ask Lusus for market advice');
+  button.title = id ? 'Ask Lusus about this item' : 'Lusus · market advice';
+  const logo = create('img'); logo.src = 'assets/lusus-mark.svg'; logo.width = 18; logo.height = 18; logo.alt = ''; logo.loading = 'lazy'; button.append(logo);
   button.addEventListener('click', () => openItemResearch(id, button)); return button;
 }
 
 function researchContext(id, collected = null) {
-  const meta = item(id), route = ROUTES[$('arb-route').value], cutoff = Date.now() - 24 * HOUR;
+  const route = ROUTES[$('arb-route').value];
+  if (id === 0) {
+    const rows = baseOpportunities(options()).rows.filter(row => row.profit > 0).sort((a,b)=>b.score-a.score).slice(0,12);
+    return { item: { id: 0, name: 'Market advice' }, route, markets: {}, sourceTimes: Object.fromEntries(MARKET_NAMES.map(name=>[name,snapshot.markets[name].snapshot])), costs: { fee: Math.min(.99, field('arb-fee')/100), otherCopper: Math.round(field('arb-cost')*10000), pricingMode, resalePercent: Math.min(100, Math.max(1, field('arb-joker-target'))) },
+      summary: `Browser snapshot: ${snapshot.fetchedAt}; ${index.items.size} items. Market source timestamps: ${JSON.stringify(Object.fromEntries(MARKET_NAMES.map(name=>[name,new Date(snapshot.markets[name].snapshot).toISOString()]))) }\nRoute candidates (not verified sales): ${JSON.stringify(rows.map(row=>({id:row.id,name:row.name,buyCopper:row.buyPrice,targetCopper:row.sellPrice,netCopper:row.profit,unitsPerDay:row.estimatedSalesPerDay,buyOrders:row.buyOrders,sellOrders:row.sellOrders,confidence:row.confidence,suspicious:row.suspicious})))}` };
+  }
+  const meta = item(id), cutoff = Date.now() - 24 * HOUR;
   const history = {}, askAt = collected?.fields?.indexOf('ask') ?? -1;
   for (const name of MARKET_NAMES) history[name] = askAt < 0 ? [] : (collected.markets?.[name]?.points || []).filter(point => point[0] >= cutoff && point[0] <= Date.now()).map(point => [point[0], point[askAt + 1]]);
   return { item: { id, name: meta.name, category: meta.category, vendorCopper: meta.vendorCopper, vendorBuyCopper: meta.vendorBuyCopper }, route,
@@ -73,6 +79,7 @@ function researchContext(id, collected = null) {
 }
 
 async function refreshResearchContext(id) {
+  if (id === 0) { researchPanel.update(researchContext(0)); return; }
   const request = (researchRequests.get(id) || 0) + 1, version = snapshot.fingerprint;
   researchRequests.set(id, request); let own = null;
   const valid = () => researchRequests.get(id) === request && version === snapshot.fingerprint;
@@ -82,19 +89,19 @@ async function refreshResearchContext(id) {
 }
 
 function syncResearchSelection() {
-  if (!researchPanel?.isOpen || !researchPanel.selectedItemId) return;
+  if (!researchPanel?.isOpen || researchPanel.selectedItemId == null) return;
   const id = researchPanel.selectedItemId; researchPanel.update(researchContext(id), true); refreshResearchContext(id);
 }
 
 async function openItemResearch(id = null, trigger = null) {
   if (!snapshot) return;
   try {
-    researchLoader ||= import('./item-research.js?v=20261216-gemini10');
+    researchLoader ||= import('./item-research.js?v=20261216-lusus11');
     const module = await researchLoader;
     researchPanel ||= module.createResearchPanel({ onLayout: () => window.dispatchEvent(new Event('resize')), onItemSelect: syncResearchSelection });
-    const selected = id || (view === 'item' ? selectedItem : null) || researchPanel.selectedItemId;
-    researchPanel.open(selected ? researchContext(selected) : null, trigger);
-    if (selected) refreshResearchContext(selected);
+    const selected = id ?? 0;
+    researchPanel.open(researchContext(selected), trigger);
+    refreshResearchContext(selected);
   } catch { researchLoader = null; $('arb-status').textContent = 'Unable to load item research. Please try again.'; }
 }
 
@@ -198,13 +205,17 @@ function createInlineHistory(id, key, button) {
     input.value = selected; label.append(input); controls.append(label); return input;
   };
   const range = select('Range', [[24, '24 hours'], [72, '3 days'], [168, '7 days'], [720, '30 days']], 24, 'range');
+  const week = create('button', 'arb-button', '7 days'); week.type = 'button'; week.dataset.inlineDays = '168'; week.title = 'Show the last 7 days';
   const interval = select('Interval', [[1, 'Hourly'], [6, '6-hour close'], [24, 'Daily close']], 1, 'interval');
   const retry = create('button', 'arb-text-button', 'Retry history'); retry.type = 'button'; retry.hidden = true;
   const close = create('button', 'arb-text-button', 'Close chart'); close.type = 'button';
-  controls.append(researchButton(id), retry, close); heading.append(title, controls);
+  controls.append(week, researchButton(id), retry, close); heading.append(title, controls);
   const depth = create('div', 'arb-inline-depth'), chart = create('div', 'arb-chart'), status = create('p', 'arb-muted'); status.setAttribute('role', 'status');
-  panel.append(heading, depth, chart, status); container.append(panel);
-  const state = { id, key, button, row, panel, depth, chart, status, retry, hours: 24, interval: 1, coverage: 0, request: 0, details: {}, own: null };
+  const salesHeading = create('h4', 'arb-sales-heading', 'Estimated sales · units / day'), salesChart = create('div', 'arb-chart arb-sales-chart'), salesStatus = create('p', 'arb-muted');
+  salesChart.setAttribute('aria-label', 'Estimated daily sales by market');
+  panel.append(heading, depth, chart, status, salesHeading, salesChart, salesStatus); container.append(panel);
+  const state = { id, key, button, row, panel, depth, chart, status, salesChart, salesStatus, retry, hours: 24, interval: 1, coverage: 0, request: 0, details: {}, own: null };
+  week.addEventListener('click', () => { range.value = '168'; range.dispatchEvent(new Event('change')); });
   range.addEventListener('change', () => { state.hours = Number(range.value); if (state.coverage >= state.hours && !state.loading) renderInlineHistory(state); else loadInlineHistory(state); });
   interval.addEventListener('change', () => { state.interval = Number(interval.value); renderInlineHistory(state); });
   retry.addEventListener('click', () => { historyCache.delete(`${snapshot.fingerprint}/${id}`); loadInlineHistory(state); });
@@ -218,6 +229,9 @@ function renderInlineHistory(state) {
   renderInlineDepth(state);
   const history = priceHistory({ collected: state.own, details: state.details, snapshot, itemId: state.id, hours: state.hours, intervalHours: state.interval });
   drawHistory(state.chart, history.series, { intervalHours: state.interval, emptyText: state.loading ? 'Loading price history…' : 'No recorded prices in this range.' });
+  const sales = salesHistory({ collected: state.own, details: state.details, snapshot, itemId: state.id, hours: state.hours, intervalHours: state.interval });
+  drawHistory(state.salesChart, sales.series, { metric: 'sales', intervalHours: state.interval, emptyText: state.loading ? 'Loading estimated sales history…' : 'No sales estimates recorded in this range. Missing sales stay unknown.' });
+  state.salesStatus.textContent = `${formatCount(sales.count)} recorded estimates · inferred units per day, not confirmed transactions. Historical 24h estimates are not added together.${sales.dailyCount ? ' Older daily summaries require at least 18 observed hours and are normalized to 24 hours.' : ''} Uses the range and interval above.`;
   const interval = state.interval === 1 ? 'Hourly prices' : `${state.interval}-hour closing prices`;
   const unmatched = MARKET_NAMES.some(name => state.details[name] && state.details[name].bookT !== snapshot.markets[name].snapshot);
   state.status.textContent = `${interval} · ${formatCount(history.count)} observations · your local time. Missing hours stay unknown.${history.dailyCount ? ' Older daily summaries are included where hourly data is unavailable.' : ''}${state.loading ? ' Loading market history…' : ''}${state.failures ? ` ${state.failures} history source(s) unavailable; showing available observations.` : ''}${unmatched ? ' Books have a different snapshot; refresh market data before comparing depth.' : ''}`;
@@ -628,6 +642,9 @@ function renderItemChart() {
   }
   const arrays = Object.fromEntries(MARKET_NAMES.map(name => [name, [...series[name].values()]]));
   drawHistory($('arb-item-chart'), arrays, { metric, emptyText: metric === 'vol24' ? 'Daily-demand history needs more collected coverage. The current estimate is shown in the market cards.' : 'No recorded prices in this range yet. History will grow with each distinct hourly observation.' });
+  const sales = salesHistory({ collected: currentHistory, details: $('arb-provider-history').checked ? currentDetails : {}, snapshot, itemId: selectedItem, hours });
+  drawHistory($('arb-item-sales-chart'), sales.series, { metric: 'sales', emptyText: 'No sales estimates recorded yet. Missing hours stay unknown.' });
+  $('arb-item-sales-status').textContent = `${formatCount(sales.count)} recorded estimates · inferred units per day, not confirmed transactions.${sales.dailyCount ? ' Older daily rates require at least 18 hours of coverage.' : ''}`;
   $('arb-item-history-status').textContent = `${formatCount(collectedPoints)} collected observations${$('arb-provider-history').checked ? ` · ${formatCount(providerPoints)} provider price observations` : ''}. All timestamps are source observations; gaps stay unknown.`;
 }
 
@@ -671,7 +688,7 @@ async function runSimulation(event) {
       input.history = historyForSimulation;
     }
     if (request !== simulationRequest) return;
-    const worker = new Worker('assets/simulation-worker.js?v=20261216-gemini10', { type: 'module' }); simulationWorker = worker;
+    const worker = new Worker('assets/simulation-worker.js?v=20261216-lusus11', { type: 'module' }); simulationWorker = worker;
     worker.onmessage = async ({ data }) => {
       if (request !== simulationRequest) return;
       worker.terminate(); simulationWorker = null; $('sim-run').disabled = false; $('sim-cancel').hidden = true;

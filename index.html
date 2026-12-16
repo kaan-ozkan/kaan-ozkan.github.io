@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Mashi Vibin'</title>
-  <link rel="stylesheet" href="assets/arbitrage.css?v=20261216-gemini10" />
+  <link rel="stylesheet" href="assets/arbitrage.css?v=20261216-lusus11" />
   <style>
     :root {
       --bg-1: #09030f;
@@ -523,6 +523,7 @@
           <div id="arb-item-vendor" class="arb-vendor-strip"></div>
           <div class="arb-section-heading"><h3>Price history</h3><div class="arb-chart-controls"><label class="sr-only" for="arb-history-range">History range</label><select id="arb-history-range"><option value="24">24 hours</option><option value="168" selected>7 days</option><option value="720">30 days</option></select><label class="sr-only" for="arb-history-metric">Chart metric</label><select id="arb-history-metric"><option value="ask">Unit buyout</option><option value="vol24">Estimated units / day</option><option value="listed">Units listed</option><option value="listings">Orders listed</option></select><label class="arb-check"><input id="arb-provider-history" type="checkbox" checked /> Include provider history</label></div></div>
           <p id="arb-item-history-status" class="arb-message" role="status"></p><div id="arb-item-chart" class="arb-chart"></div>
+          <h3 class="arb-sales-heading">Estimated sales · units / day</h3><div id="arb-item-sales-chart" class="arb-chart arb-sales-chart" aria-label="Estimated daily sales by market"></div><p id="arb-item-sales-status" class="arb-muted"></p>
           <div class="arb-item-bottom"><section><h3>Purchase depth</h3><div class="arb-inline-inputs"><label>Buy from<select id="arb-book-market"><option value="alliance">Alliance</option><option value="horde">Horde</option><option value="neutral">Blackwater</option></select></label><label>Units<input id="arb-quantity" type="number" min="1" max="100000" step="1" value="1" /></label></div><p id="arb-depth-result" class="arb-body-text"></p><a id="arb-source-link" target="_blank" rel="noopener noreferrer">View source order book ↗</a></section><section><h3>Market context</h3><ul id="arb-item-risk" class="arb-context-list"></ul><p class="arb-muted">History shows asks and inferred demand, not confirmed transactions. Price spikes remain visible for comparison.</p></section></div>
         </section>
         <section id="arb-view-simulation" class="arb-view" role="tabpanel" aria-labelledby="arb-tab-simulation" hidden>
@@ -685,7 +686,7 @@
       document.dispatchEvent(new CustomEvent('tabchange', { detail: { tab: tabName } }));
       updateAllTimers();
       if (tabName === 'arbitrage' && !arbitrageBoot) {
-        arbitrageBoot = import('./assets/arbitrage.js?v=20261216-gemini10').catch((error) => {
+        arbitrageBoot = import('./assets/arbitrage.js?v=20261216-lusus11').catch((error) => {
           document.getElementById('arb-status').textContent = 'Unable to load the auction workspace. Refresh the page to retry.';
           console.error(error);
           arbitrageBoot = null;

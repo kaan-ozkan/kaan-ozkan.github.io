@@ -34,3 +34,38 @@ export function priceHistory({ collected, details = {}, snapshot, itemId, hours 
   }
   return { series, dailyCount, count: Object.values(series).reduce((count, points) => count + points.length, 0) };
 }
+
+// Rates are never summed across snapshots. An hourly sold count cannot establish
+// daily demand; older daily summaries require >=18 distinct observed hours.
+export function salesHistory({ collected, details = {}, snapshot, itemId, hours = 24, intervalHours = 1, now = Date.now() } = {}) {
+  const cutoff = now - hours * HOUR, interval = intervalHours * HOUR, series = {};
+  let dailyCount = 0;
+  for (const name of MARKETS) {
+    const points = new Map(), daily = new Map(), provider = details[name];
+    const add = (target, t, sales, coverage = null, dailyPoint = false) => {
+      if (Number.isFinite(t) && t >= cutoff && t <= now && Number.isFinite(sales) && sales >= 0) target.set(t, { t, sales, ...(Number.isFinite(coverage) ? { coverage } : {}), ...(dailyPoint ? { daily: true } : {}) });
+    };
+    for (const [i, t] of (provider?.series?.t || []).entries()) add(points, t, provider.series.vol24?.[i], provider.series.flowHours?.[i]);
+    const fields = Object.fromEntries((provider?.daily?.f || []).map((field, i) => [field, i]));
+    for (const row of provider?.daily?.rows || []) {
+      const coverage = row[fields.hours], volume = row[fields.vol];
+      if (Number.isFinite(volume) && volume >= 0 && coverage >= 18 && coverage <= 24) add(daily, row[fields.d] + DAY - 1, volume * 24 / coverage, coverage, true);
+    }
+    const own = collected?.markets?.[name], at = Object.fromEntries((collected?.fields || []).map((field, i) => [field, i + 1]));
+    for (const row of own?.points || []) add(points, row[0], row[at.vol24], row[at.flowHours]);
+    const dailyAt = Object.fromEntries((collected?.dailyFields || []).map((field, i) => [field, i + 1]));
+    for (const row of own?.daily || []) {
+      const coverage = row[dailyAt.salesCoverageHours], volume = row[dailyAt.soldUnits];
+      if (Number.isFinite(volume) && volume >= 0 && coverage >= 18 && coverage <= 24) add(daily, row[0], volume * 24 / coverage, coverage, true);
+    }
+    const market = snapshot?.markets?.[name], row = market?.rows?.find(row => row[0] === itemId);
+    const snapshotAt = Object.fromEntries((snapshot?.fields || []).map((field, i) => [field, i + 1]));
+    if (row && !points.has(market.snapshot)) add(points, market.snapshot, row[snapshotAt.vol24], row[snapshotAt.flowHours]);
+    const hourlyDays = new Set([...points.keys()].map(t => Math.floor(t / DAY)));
+    for (const [t, point] of daily) if (!hourlyDays.has(Math.floor(t / DAY))) points.set(t, point);
+    const buckets = new Map();
+    for (const point of [...points.values()].sort((a, b) => a.t - b.t)) buckets.set(Math.floor(point.t / interval), point);
+    series[name] = [...buckets.values()]; dailyCount += series[name].filter(point => point.daily).length;
+  }
+  return { series, dailyCount, count: Object.values(series).reduce((count, points) => count + points.length, 0) };
+}

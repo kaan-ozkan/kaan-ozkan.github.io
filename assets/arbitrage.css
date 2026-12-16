@@ -50,6 +50,8 @@ body[data-theme="arbitrage"] .shell{margin-inline:auto;min-width:0}
 
 .arb-table th .arb-secondary-sort{display:block;margin-left:auto;font-size:10px;color:#8da3b4;margin-top:2px}.arb-table th button[data-active="true"]{color:#e2c889}
 .arb-chart-tooltip{max-width:min(360px,calc(100% - 20px));overflow-wrap:anywhere}
+.arb-sales-heading{font:600 14px/1.4 Arial,sans-serif;color:#e5c9fa;margin:16px 0 8px}.arb-inline-history .arb-sales-heading{margin-top:14px}.arb-sales-chart{margin-bottom:6px}
+.arb-chat-calculations{border-top:1px solid #574066;margin-top:10px;padding-top:8px;color:#c8b6da;font-size:11px}.arb-chat-calculations summary{cursor:pointer}.arb-chat-calculations>div{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:10px 0;border-bottom:1px solid #574066}.arb-chat-calculations strong,.arb-chat-calculations small{grid-column:1/-1}.arb-chat-calculations small{color:#ac9bbb}
 
 /* Static jewel tones and a bounded card share the timer tabs' visual language. */
 body[data-theme="arbitrage"]{--accent:#ffd16e;--accent-2:#be92ff;--accent-3:#a14778;--text:#f4efff;--muted:#b9abc9;--panel:#151020;--border:#594166;background:radial-gradient(ellipse at 50% 0,#392447 0,transparent 65%),linear-gradient(135deg,#0c0715,#1b1026 60%,#100c1c);min-height:100vh}

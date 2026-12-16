@@ -9,6 +9,7 @@ on:
       - 'assets/**'
       - 'collector/**'
       - 'tests/**'
+      - 'lusus/**'
       - '.github/workflows/auction-house.yml'
 
 permissions:

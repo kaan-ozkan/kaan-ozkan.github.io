@@ -1,5 +1,9 @@
 # Personal Gemini research chat
 
+**Legacy integration:** the current site uses [local Lusus](../../lusus/README.md).
+Do not run this setup script for the current UI. There is no Gemini fallback
+from Lusus; this guide preserves the earlier implementation for reference.
+
 The live Worker is `https://forever-item-research.kozkan5624.workers.dev`.
 It serves the in-site research panel; the separate auction clock is unaffected.
 No database, paid Workers binding, or new paid Cloudflare plan is required.

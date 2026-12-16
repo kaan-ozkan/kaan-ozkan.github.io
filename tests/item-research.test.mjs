@@ -1,8 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {researchPrompt,prepareMessages} from '../assets/item-research.js';
+import {researchPrompt,prepareMessages,analysisBriefing} from '../assets/item-research.js';
 const context={item:{id:6358,name:'Oily Blackmouth',category:'Trade Goods',vendorCopper:4,vendorBuyCopper:null},route:['neutral','alliance'],costs:{fee:.05,otherCopper:0},
  markets:{neutral:{snapshot:Date.UTC(2026,11,16),ask:40,stock:400,orders:30,sales:500,reference:40,depth:{percent:10,units:10,exact:false,cap:44},levels:[[40,10],[44,5],[65,385]],url:'https://auctionhouse.tk.gg/m/eu-2-117/6358'}},history:{neutral:[[Date.UTC(2026,11,16),40]]}};
+test('model briefing keeps checked depth and recent chart points without duplicating the scanner prompt',()=>{
+ const data=structuredClone(context);data.history.neutral=Array.from({length:24},(_,i)=>[i*3600000,40+i]);
+ const brief=JSON.parse(analysisBriefing(data));assert.equal(brief.itemId,6358);assert.equal(brief.markets.neutral.depth.units,10);
+ assert.equal(brief.recordedPrices.neutral.length,8);assert.equal(brief.recordedPrices.neutral.at(-1)[1],63);
+ assert.deepEqual(brief.markets.neutral.checkedLevels,context.markets.neutral.levels);assert.ok(analysisBriefing(data).length<researchPrompt(data).length);
+});
 test('item research preserves game scope, route, costs and the distinction between cheap depth and total stock',()=>{
  const prompt=researchPrompt(context);
  for(const expected of ['official Blizzard game, EU, Normal','Oily Blackmouth (ID 6358)','Blackwater → Alliance','5%','400 total units listed','at least 10 units','NOT the quantity available at the minimum','vendor purchase value: unknown','inferred','Use supplied item references','Do not claim a live Google Search','Buy / Watch / Pass','one-hour sale-mail delay'])assert.ok(prompt.includes(expected),expected);

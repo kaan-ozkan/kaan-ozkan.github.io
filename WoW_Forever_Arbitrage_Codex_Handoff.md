@@ -3,6 +3,10 @@
 **Prepared:** 15 December 2026
 **Purpose:** Transfer the relevant history, user requirements, candidate data sources, implementation architecture, and outstanding verification tasks from a lengthy ChatGPT conversation into a Codex coding-agent project.
 
+## Current update — 16 December: Lusus
+
+The user replaced Gemini with **Lusus**, a local assistant using a QLoRA adapter on Qwen3-4B-Instruct-2507. The actual GPU is RTX 4090 **Laptop**, 16 GB VRAM, not the 24 GB desktop card. See [Lusus operations](lusus/README.md). Source, tests, training and inference tools live under `lusus/`; all weights, item data, adapters, access codes and reports stay in ignored `.local/lusus/`. The header icon opens global market advice; adjacent item icons open scoped chats. The service binds only `127.0.0.1:8766`, requires an origin check and private access code, and uses no hosted inference. The old Gemini Worker is unused, with no fallback from Lusus. Inline/full charts now include an estimated-sales panel and a visible 7-day shortcut. Pointer alignment uses SVG screen transforms rather than an assumed CSS aspect ratio. The sections below retain earlier project history.
+
 ## Research update — 15 December 2026
 
 **Current implementation update — 16 December:** The scanner is live on GitHub Pages; `main` and `forever` track the deployed source. The separate Cloudflare auction clock detects provider versions every minute. The latest research panel uses in-site Gemini conversations through `forever-item-research.kozkan5624.workers.dev`, replacing the external ChatGPT handoff. Setup, private access codes, reference sources, free-project requirements and deployment are in [the Gemini operations guide](ops/gemini-research/README.md). Activation requires the owner's key from an unbilled Google project; no paid model/search fallback is enabled. The independent **Min. sell value** floor filters destination value before fees and defaults to zero. [README](README.md) describes the current UI, depth filters, history and simulation. The older initial implementation status below is historical.
