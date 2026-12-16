@@ -11,6 +11,16 @@ real inference test, local model start/restart, or training. See [AGENTS.md](../
 Local entry points also require fresh interactive `START` or `TRAIN` consent.
 Never feed that confirmation on the user's behalf.
 
+Uploaded with the user's approval on 2026-12-16:
+
+- Private adapter: `mashimashmashi/lusus-adapter-private` (uploaded weights verified against the local SHA256).
+- [ZeroGPU Space](https://huggingface.co/spaces/mashimashmashi/lusus-auction-assistant): application source deployed with `LUSUS_ENABLED=0`.
+- [Website bridge health](https://forever-lusus.kozkan5624.workers.dev/health): all four connection secrets configured; inference disabled.
+
+The Hugging Face token's permissions were sufficient for the private upload,
+Space creation and configuration. No model loading, inference or training was
+used to verify the deployment.
+
 ## Account and deployment
 
 As checked on 2026-12-16, free personal accounts with verified email, older than

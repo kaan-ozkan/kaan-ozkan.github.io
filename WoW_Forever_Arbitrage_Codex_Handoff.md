@@ -262,7 +262,10 @@ The stopped local model must not be restarted as a deployment test. Route change
 now isolate model history by route, fees, pricing assumptions, snapshot and item
 subjects; stale item recommendations are replaced by a clearly labeled calculated
 summary without a retry. A disabled ZeroGPU Gradio host and Cloudflare bridge are
-implemented under `ops/lusus-zerogpu`; Hugging Face login is still needed to upload
-the private adapter. Keep hosted inference disabled until explicit approval.
+implemented under `ops/lusus-zerogpu`. With the user's explicit upload approval,
+the adapter was uploaded to private `mashimashmashi/lusus-adapter-private` and its
+SHA256 verified. The ZeroGPU Space `mashimashmashi/lusus-auction-assistant` and
+Worker connection secrets are deployed. Both enable flags remain `0`.
+Keep hosted inference disabled until explicit activation/testing approval.
 
 A fully functioning Arbitrage tab on the user's existing GitHub Pages site, fed by a reliable scheduled collector, displaying timestamped, fee-adjusted Alliance → Neutral opportunities (and optionally other directions), stock and liquidity context, filters and CSV export, **without pretending that stale listings or estimated sales are real-time confirmed transactions**, and operating within API terms/free quotas.

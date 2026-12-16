@@ -68,7 +68,7 @@ def deploy(stage, root=ROOT):
     values={'HF_TOKEN':token,'HF_SPACE_URL':url.scheme+'://'+url.netloc,'LUSUS_BACKEND_TOKEN':backend_token,'CHAT_ACCESS_SHA256':hashlib.sha256(code.encode()).hexdigest()}
     cli=root/'.local/cloudflare-tools/node_modules/wrangler/wrangler-dist/cli.js'
     if not cli.exists():raise RuntimeError('Wrangler is unavailable; the Space remains disabled. Configure Worker secrets using the operations guide.')
-    result=subprocess.run(['node',str(cli),'secret','bulk','--config',str(root/'ops/lusus-zerogpu/wrangler.jsonc')],input=json.dumps(values),text=True,capture_output=True,cwd=root,env={**os.environ,'WRANGLER_SEND_METRICS':'false'},check=False)
+    result=subprocess.run(['node',str(cli),'secret','bulk','--config',str(root/'ops/lusus-zerogpu/wrangler.jsonc')],input=json.dumps(values),text=True,encoding='utf-8',errors='replace',capture_output=True,cwd=root,env={**os.environ,'WRANGLER_SEND_METRICS':'false'},check=False)
     if result.returncode:raise RuntimeError('Worker secret upload failed. Provider output was hidden to protect credentials. The Space remains disabled.')
     print('Deployed https://huggingface.co/spaces/'+space_repo+' and configured the Worker. Inference remains DISABLED. Ask for approval before activation or any real inference test.')
 
