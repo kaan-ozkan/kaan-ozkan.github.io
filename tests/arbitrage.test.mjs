@@ -21,6 +21,17 @@ test('cost allowance and reverse-route faction fee', () => {
   assert.equal(row.sellPrice,12000);
   assert.equal(row.profit,12000 - 600 - 11500 - 100);
 });
+test('minimum sell value filters gross destination unit prices independently of net margin and stock', () => {
+  const rows = opportunities(fixture(), {}, NOW);
+  assert.equal(rows[0].sellPrice,11500);
+  assert.equal(filterRows(rows,{minSellCopper:11500,minProfit:0}).length,1);
+  assert.equal(filterRows(rows,{minSellCopper:11501}).length,0);
+  assert.equal(filterRows(rows,{minSellCopper:0}).length,1);
+  const reverse=opportunities(fixture(),{route:'neutral-horde'},NOW);
+  assert.equal(filterRows(reverse,{minSellCopper:12001}).length,0,'Uses conservative displayed target, not inflated 22000c ask');
+  const joker=opportunities(fixture(),{route:'neutral-horde',pricingMode:'joker',resalePercent:100},NOW);
+  assert.equal(filterRows(joker,{minSellCopper:12001}).length,1);
+});
 test('missing summaries are not invented and zero buy prices cannot divide', () => {
   const data = fixture(); data.markets.alliance.rows[0][1] = null;
   assert.equal(opportunities(data,{},NOW).length,0);

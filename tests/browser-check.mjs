@@ -78,7 +78,19 @@ try {
       markets:Object.fromEntries(Object.entries(latest.markets).map(([name,market])=>[name,market.snapshot]))});
   });
   await context.route('**/data/catalog.json*',route=>responseFor(route,{schemaVersion:1,items:latest.items}));
-  await context.route('https://chatgpt.com/**',route=>route.fulfill({contentType:'text/html',body:'<title>Controlled ChatGPT launch</title><p>No message sent.</p>'}));
+  const chatRequests=[];let quotaFailure=false,chatConfigured=true;
+  await context.route('**/assets/research-config.json*',route=>route.fulfill({json:{endpoint:'https://forever-item-research.kozkan5624.workers.dev'}}));
+  await context.route('https://forever-item-research.kozkan5624.workers.dev/**',async route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type,Authorization'}});
+    if(path==='/health')return route.fulfill({json:{service:'forever-item-research',configured:chatConfigured,model:'gemini-3.1-flash-lite',nativeSearch:false}});
+    if(route.request().headers().authorization!=='Bearer controlled-private-code')return route.fulfill({status:401,json:{error:{code:'unauthorized',message:'Incorrect private access code.'}}});
+    if(path==='/session')return route.fulfill({json:{authenticated:true}});
+    assert.equal(path,'/chat');chatRequests.push(route.request().postDataJSON());
+    if(quotaFailure)return route.fulfill({status:429,json:{error:{code:'quota_exhausted',message:'Free Gemini quota exhausted. No paid fallback is enabled.'}}});
+    await delay(100);
+    return route.fulfill({json:{text:'**Watch**: Oily Blackmouth is used for Blackmouth Oil [1]. Check the 10 cheap units before buying. <img src=x onerror=alert(1)>',model:'gemini-3.1-flash-lite',references:[{title:'ForeverDB item reference',url:'https://foreverdb.net/item/6358',checkedAt:new Date(now).toISOString()}]}});
+  });
   await context.route('**/data/history/*',route=>{
     const match=/\/(\d+)\.json(?:\.gz)?$/.exec(new URL(route.request().url()).pathname);
     return match?responseFor(route,makeCollectedHistoryFixture(Number(match[1]),now)):route.fulfill({status:404,body:'unknown item'});
@@ -143,6 +155,10 @@ try {
   assert.ok(await page.locator('#arb-rows .coin-copper').count()>0);
   assert.ok(await page.locator('#arb-rows .money[aria-label]').count()>0);
   assert.ok(!(await page.locator('#arb-rows .money').allTextContents()).some(text=>text.includes('0.6658')),'Prices should use coin units, not decimal gold');
+  await setControl(page,'arb-sell-value',1.15);await expectIds(page,[3427]);
+  await setControl(page,'arb-sell-value',1.1501);await expectIds(page,[]);
+  assert.equal(await page.locator('#arb-profit').inputValue(),'0','Sell floor must not change net-profit filter');
+  await setControl(page,'arb-sell-value',0);await expectIds(page,[3427]);
   const edge=await page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,color:getComputedStyle(document.documentElement).scrollbarColor,background:getComputedStyle(document.documentElement).backgroundColor}));
   assert.ok(edge.scroll<=edge.width+1);assert.notEqual(edge.color,'auto');assert.notEqual(edge.background,'rgba(0, 0, 0, 0)','Native page scrollbar must not expose the white browser canvas');
 
@@ -225,6 +241,9 @@ try {
   // The 40c quote covers ten near-price units, not the 400 listed overall.
   // Comparisons and optional depth filters work without bulk detail requests.
   await page.locator('#arb-search').fill('Oily Blackmouth');await expectIds(page,[6358],'#arb-market-rows');
+  await setControl(page,'arb-sell-value',.0041);await expectIds(page,[],'#arb-market-rows');
+  await setControl(page,'arb-sell-value',.004);await expectIds(page,[6358],'#arb-market-rows');
+  await setControl(page,'arb-sell-value',0);
   const oily=page.locator('#arb-market-rows tr[data-item="6358"]');
   assert.match(await oily.locator('.arb-gap-badges').innerText(),/A ↓50%/);
   assert.match(await oily.locator('.arb-gap-badges').innerText(),/H ↓42\.9%/);
@@ -254,33 +273,53 @@ try {
   await setControl(page,'arb-depth-min',16);await expectIds(page,[],'#arb-market-rows');
   await setControl(page,'arb-depth-min',0);await setControl(page,'arb-depth-percent',5);await expectIds(page,[6358],'#arb-market-rows');
   await page.screenshot({path:'.local/market-depth-desktop.png'});
-  // The research UI is lazy and launches the user's real ChatGPT account with
-  // reviewed context; the test intercepts that destination and sends no message.
+  // Real in-site conversations use a controlled backend; no paid/model calls occur.
   assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').some(entry=>entry.name.includes('item-research.js'))),false);
   await oily.locator('[data-research-id="6358"]').click();
   const research=page.locator('#arb-research-panel');await research.waitFor({state:'visible'});
   await page.waitForFunction(()=>document.querySelector('#arb-research-panel [role="status"]')?.textContent.startsWith('Market context ready'));
-  await research.getByLabel('Ask about this item').fill('Does alchemy demand justify this flip?');
+  await research.getByLabel('Private chat access code').fill('wrong');await research.getByRole('button',{name:'Unlock chat'}).click();
+  await research.getByText('Incorrect private access code.').waitFor();
+  await research.getByLabel('Private chat access code').fill('controlled-private-code');await research.getByRole('button',{name:'Unlock chat'}).click();
+  await research.getByLabel('Ask Gemini about this item').fill('Does alchemy demand justify this flip?');
   await setControl(page,'arb-route','neutral-alliance');
   await page.waitForFunction(()=>document.querySelector('[aria-label="Prepared research prompt"]')?.value.includes('Blackwater → Alliance'));
   assert.match(await research.getByLabel('Prepared research prompt').inputValue(),/Selected destination AH cut: 5%/);
   await setControl(page,'arb-route','alliance-neutral');
   await page.waitForFunction(()=>document.querySelector('[aria-label="Prepared research prompt"]')?.value.includes('Alliance → Blackwater'));
   const prepared=await research.getByLabel('Prepared research prompt').inputValue();
-  assert.match(prepared,/400 total units listed/);assert.match(prepared,/exactly 10 units/);assert.match(prepared,/Search the web and cite links/);
-  const launch=research.getByRole('link',{name:'Open ChatGPT'});
-  assert.match(new URL(await launch.getAttribute('href')).searchParams.get('q')||'',/Does alchemy demand justify this flip\?/);
-  const popupEvent=page.waitForEvent('popup');await launch.click();const popup=await popupEvent;await popup.waitForLoadState('domcontentloaded');
-  assert.equal(new URL(popup.url()).origin,'https://chatgpt.com');await popup.close();
+  assert.match(prepared,/400 total units listed/);assert.match(prepared,/exactly 10 units/);assert.match(prepared,/Use supplied item references/);
+  const pageCount=context.pages().length,urlBeforeChat=page.url();
+  await research.getByRole('button',{name:'Ask Gemini',exact:true}).click();
+  assert.ok(await research.getByRole('button',{name:'Stop',exact:true}).isVisible());
+  // Reopening a busy item must retain its request and receive its actual reply.
+  await research.getByRole('button',{name:'Close item research'}).click();
+  await oily.locator('[data-research-id="6358"]').click();
+  await research.locator('.arb-chat-assistant').waitFor();
+  assert.equal(context.pages().length,pageCount);assert.equal(page.url(),urlBeforeChat);
+  assert.equal(chatRequests.length,1);assert.equal(chatRequests[0].itemId,6358);assert.equal(chatRequests[0].messages.length,1);
+  assert.match(await research.getByRole('log').innerText(),/Blackmouth Oil/);
+  assert.equal(await research.getByRole('log').locator('img').count(),0,'Model HTML must remain inert text');
+  assert.equal(await research.locator('.arb-chat-text a').getAttribute('href'),'https://foreverdb.net/item/6358');
+  await research.getByLabel('Ask Gemini about this item').fill('How many units?');
+  await research.getByLabel('Ask Gemini about this item').press('Enter');
+  await page.waitForFunction(()=>document.querySelectorAll('.arb-chat-assistant').length===2);
+  assert.equal(chatRequests[1].messages.length,3);assert.equal(chatRequests[1].messages[1].role,'assistant');
+  quotaFailure=true;await research.getByLabel('Ask Gemini about this item').fill('What if the price falls?');
+  await research.getByRole('button',{name:'Ask Gemini',exact:true}).click();
+  await research.getByRole('alert').waitFor();assert.match(await research.getByRole('alert').innerText(),/Free Gemini quota exhausted/);
+  assert.equal(await research.locator('.arb-chat-assistant').count(),2,'Quota error cannot produce an invented assistant reply');
+  assert.equal(await research.getByLabel('Ask Gemini about this item').inputValue(),'What if the price falls?');quotaFailure=false;
+  await research.getByLabel('Ask Gemini about this item').fill('Does alchemy demand justify this flip?');
+  await research.locator('.arb-research-preview summary').click();
   await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('Clipboard denied for acceptance check');}}}));
-  await research.getByRole('button',{name:'Copy research prompt'}).click();
-  await page.waitForFunction(()=>document.querySelector('#arb-research-panel details').open);
-  assert.match(await research.locator('[role="status"]').innerText(),/Select and copy/);
-  await page.evaluate(()=>{delete navigator.clipboard;document.querySelector('#arb-research-panel details').open=false;});
+  await research.getByRole('button',{name:'Copy item briefing'}).click();
+  assert.match(await research.locator('[role="status"]').first().innerText(),/Select and copy/);
+  await page.evaluate(()=>{delete navigator.clipboard;document.querySelector('.arb-research-preview').open=false;});
   await page.screenshot({path:'.local/research-desktop.png'});
   await page.setViewportSize({width:390,height:844});
   assert.ok((await research.boundingBox()).width<=390);await page.screenshot({path:'.local/research-mobile.png'});
-  await research.getByLabel('Ask about this item').press('Escape');assert.equal(await research.isVisible(),false);
+  await research.getByLabel('Ask Gemini about this item').press('Escape');assert.equal(await research.isVisible(),false);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Comparison and depth controls must wrap on mobile');
   await page.screenshot({path:'.local/market-depth-mobile.png',fullPage:true});
   await page.setViewportSize({width:1440,height:1000});
@@ -346,8 +385,10 @@ try {
   await page.locator('#arb-item-research-action button').click();
   await page.waitForFunction(()=>document.querySelector('#arb-research-panel h3')?.textContent==='Stylish Black Shirt');
   assert.equal(await page.locator('#arb-research-panel [data-research-item]').count(),2);
+  assert.equal(await page.locator('#arb-research-panel .arb-chat-assistant').count(),0,'Each item has its own conversation');
   await page.locator('#arb-research-panel [data-research-item="6358"]').click();
-  assert.equal(await page.locator('#arb-research-panel textarea').first().inputValue(),'Does alchemy demand justify this flip?');
+  assert.equal(await page.locator('#arb-research-panel .arb-chat-assistant').count(),2);
+  assert.equal(await page.locator('#arb-research-panel').getByLabel('Ask Gemini about this item').inputValue(),'Does alchemy demand justify this flip?');
   await page.getByRole('button',{name:'Close item research'}).click();
   assert.ok(await page.locator('a[data-item-tab="3427"]').count()>0);
   for(const market of ['alliance','horde','neutral']) assert.ok(await page.locator(`#arb-view-item [data-market="${market}"]`).count()>0);
@@ -368,6 +409,12 @@ try {
   await page.waitForSelector('#arb-view-item:not([hidden])');
   assert.match(await page.locator('#arb-item-title').textContent(),/Mooncloth/);
   assert.ok(await page.locator('a[data-item-tab="3427"]').count()>0,'Open item tabs should survive reload');
+  const restoredChat=await context.newPage();
+  await restoredChat.goto('http://127.0.0.1:8765/#arbitrage/item/6358');
+  await restoredChat.locator('#arb-item-research-action button').click();
+  await restoredChat.waitForFunction(()=>document.querySelectorAll('#arb-research-panel .arb-chat-assistant').length===2);
+  assert.equal(await restoredChat.locator('#arb-research-panel .arb-chat-assistant').count(),2,'Real conversations must survive reload');
+  await restoredChat.close();
   await page.locator('[data-close-item="14342"]').click();
   assert.equal(await page.locator('a[data-item-tab="14342"]').count(),0);
   await page.locator('a[data-item-tab="3427"]').click();
@@ -459,13 +506,22 @@ try {
   assert.equal(await page.locator('.panel.active').getAttribute('id'),'panel-ballin');
   await page.locator('#tab-cem').click();assert.equal(await page.locator('.panel.active').getAttribute('id'),'panel-cem');
 
+  // Missing credentials are an explicit setup state; the UI cannot fake a reply.
+  chatConfigured=false;const callsBeforeSetup=chatRequests.length;
+  await page.goto('http://127.0.0.1:8765/?test=setup#arbitrage/item/6358');
+  await page.locator('#arb-item-research-action button').click();
+  await page.getByText('One-time setup is needed:',{exact:false}).waitFor();
+  assert.ok(await page.getByRole('button',{name:'Ask Gemini',exact:true}).isDisabled());
+  assert.equal(chatRequests.length,callsBeforeSetup);
+  await page.getByRole('button',{name:'Close item research'}).click();
+
   // Initial collection failure remains explicit rather than inventing prices.
   missingData=true;
   await page.goto('http://127.0.0.1:8765/?test=missing#arbitrage');
   await page.waitForFunction(()=>/unavailable|first snapshot|not published|could not|failed/i.test(document.getElementById('arb-status').textContent));
   assert.equal(await page.locator('#arb-rows a[data-item-id]').count(),0);
   assert.deepEqual(errors,[]);
-  console.log('Browser checks passed: lazy loading, unchanged refresh, coins, order filters/sorts, outlier handling, searchable/deep-linked/persistent item tabs, three-market history, delayed simulation ledger/saved runs, mobile layout, timers, and missing-data state.');
+  console.log('Browser checks passed: lazy loading, refresh, independent sell-price/profit filters, market sorts/depth, outlier handling, item tabs/history, authenticated in-site Gemini conversations/follow-ups/persistence, quota/setup errors, mobile layout, simulation and timers.');
 } catch(error) {
   const page=browser?.contexts()[0]?.pages()[0];
   if(page) {

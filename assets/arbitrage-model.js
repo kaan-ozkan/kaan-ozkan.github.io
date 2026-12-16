@@ -188,6 +188,7 @@ export function filterRows(rows, filters = {}) {
   const minimumConfidence = confidenceRanks[filters.minConfidence] ?? -1;
   return rows.filter(row => (!search || row.name.toLowerCase().includes(search) || String(row.id) === search) &&
     row.profit >= (filters.minProfitCopper ?? 0) && row.roi >= (filters.minRoi ?? 0) &&
+    (!(filters.minSellCopper > 0) || row.sellPrice >= filters.minSellCopper) &&
     (!filters.hideQuiet || row.estimatedSalesPerDay > 0) &&
     (!(filters.minVolume > 0) || row.estimatedSalesPerDay >= filters.minVolume) &&
     (!(minBuy > 0) || row.buy.listings >= minBuy) && (!(minSell > 0) || row.sell.listings >= minSell) &&

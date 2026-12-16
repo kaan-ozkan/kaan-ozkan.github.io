@@ -24,99 +24,187 @@ export function researchPrompt(context, question = '') {
     if (market.url) lines.push(`Source: ${market.url}`);
   }
   lines.push(
-    'Search the web and cite links to establish what this item does in WoW Forever: professions/recipes, consumable uses, quest turn-ins, vendor availability, and likely demand drivers. Verify Forever mechanics rather than assuming Retail or Classic is identical. If browsing is unavailable or a use cannot be verified, say so.',
+    'Use supplied item references and cite their links to establish item uses in WoW Forever: professions/recipes, consumable uses, quest turn-ins, vendor availability, and likely demand drivers. Verify Forever facts rather than assuming Retail or Classic is identical. If a use cannot be verified from these references, say so. Do not claim a live Google Search.',
     'Assess this flip using the recorded depth, historical prices, inferred demand, AH cuts, vendor-based deposits and expiry losses. Consider price spikes, competition and the one-hour sale-mail delay. Do not treat a minimum ask as a bulk fill or infer confirmed sales from disappearing listings.',
     'Give a concise Buy / Watch / Pass assessment, why, a supported maximum purchase price and quantity, and the uncertainties. Distinguish current web research from the dated snapshot. Ask follow-up questions if my capital or resale target matters.',
-    `My question: ${String(question).trim().slice(0, 2000) || 'What is this item used for, and is it a good flip on my selected route?'}`,
+
   );
+  if (String(question).trim()) lines.push(`My question: ${String(question).trim().slice(0, 2000)}`);
   return lines.join('\n');
 }
 
-export function chatgptUrl(prompt) {
-  const url = new URL('https://chatgpt.com/'); url.searchParams.set('q', prompt); return url.href.length <= 8000 ? url.href : 'https://chatgpt.com/';
+export function prepareMessages(previous, question) {
+  const text = String(question).trim(); if (!text || text.length > 2000) throw new Error('Write a question of up to 2,000 characters.');
+  const recent = previous.slice(-8).map(message => ({ role: message.role, text: message.text.slice(0, 10000) }));
+  while (recent.length && recent.reduce((sum, message) => sum + message.text.length, text.length) > 20000) recent.splice(0, 2);
+  return [...recent, { role: 'user', text }];
+}
+
+const CHAT_STORE = 'forever-gemini-chats-v1', SESSION_STORE = 'forever-gemini-access-v1';
+const DEFAULT_QUESTION = 'What is this item used for, and would you flip it on my selected route?';
+function storedChats() {
+  try {
+    const records = JSON.parse(localStorage.getItem(CHAT_STORE) || '[]');
+    if (!Array.isArray(records)) return new Map();
+    return new Map(records.filter(record => Number.isSafeInteger(record.id) && Array.isArray(record.messages) && record.messages.length <= 16 && record.messages.length % 2 === 0 && record.messages.every((message, i) => message.role === (i % 2 ? 'assistant' : 'user') && typeof message.text === 'string' && message.text.length <= 10000)).slice(-8).map(record => [record.id, record]));
+  } catch { return new Map(); }
 }
 
 export function createResearchPanel({ onLayout = () => {}, onItemSelect = () => {} } = {}) {
   const create = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text != null) node.textContent = text; return node; };
+  const button = (text, cls = 'arb-button') => { const node = create('button', cls, text); node.type = 'button'; return node; };
   const panel = create('aside', 'arb-research-panel'); panel.id = 'arb-research-panel'; panel.hidden = true; panel.setAttribute('aria-labelledby', 'arb-research-title');
-  const header = create('header', 'arb-research-header'), heading = create('h2', '', 'Item research'); heading.id = 'arb-research-title';
-  const close = create('button', 'arb-button', 'Close'); close.type = 'button'; close.setAttribute('aria-label', 'Close item research'); header.append(heading, close);
+  const header = create('header', 'arb-research-header'), heading = create('h2', '', 'Item research · Gemini'); heading.id = 'arb-research-title';
+  const close = button('Close'); close.setAttribute('aria-label', 'Close item research'); header.append(heading, close);
   const tabs = create('div', 'arb-research-tabs'); tabs.setAttribute('aria-label', 'Research items');
-  const body = create('div', 'arb-research-body'), identity = create('h3'), note = create('p', 'arb-muted', 'Prepare an item question here, then continue the conversation in ChatGPT using your account.');
-  const facts = create('div', 'arb-research-facts'), status = create('p', 'arb-muted'); status.setAttribute('role', 'status');
-  const label = create('label', 'arb-research-question-label', 'Ask about this item'), question = create('textarea'); question.rows = 4; question.maxLength = 2000; question.placeholder = 'What is it used for? Is the cheap stock worth buying?'; label.append(question);
-  const actions = create('div', 'arb-research-actions'), launch = create('a', 'arb-primary', 'Open ChatGPT ↗'), copy = create('button', 'arb-button', 'Copy research prompt');
-  launch.target = '_blank'; launch.rel = 'noopener noreferrer'; launch.referrerPolicy = 'no-referrer'; copy.type = 'button'; actions.append(launch, copy);
-  const fallback = create('details', 'arb-research-preview'), summary = create('summary', '', 'Review included prompt'), promptBox = create('textarea'); promptBox.readOnly = true; promptBox.rows = 12; promptBox.setAttribute('aria-label', 'Prepared research prompt'); fallback.append(summary, promptBox);
-  const help = create('p', 'arb-muted', 'ChatGPT opens in a separate browser tab. If the question does not appear there, use Copy research prompt. This panel cannot read replies from ChatGPT.');
-  const attribution = create('small', 'arb-research-attribution', 'ChatGPT and the logo belong to OpenAI. Independent fan tool.');
-  body.append(identity, note, facts, status, label, actions, help, fallback, attribution); panel.append(header, tabs, body); document.body.append(panel);
-  const entries = new Map(); let selected = null, trigger = null;
-  const updatePrompt = () => {
-    const entry = entries.get(selected); if (!entry?.context) return;
-    const prompt = researchPrompt(entry.context, entry.question); promptBox.value = prompt;
-    launch.href = chatgptUrl(prompt);
-    help.textContent = launch.href === 'https://chatgpt.com/' ? 'This context is too long for a launch link. Copy research prompt, open ChatGPT, and paste it there.' : 'ChatGPT opens in a separate browser tab. If the question does not appear there, use Copy research prompt. This panel cannot read replies from ChatGPT.';
-  };
+  const body = create('div', 'arb-research-body'), identity = create('h3'), note = create('p', 'arb-muted', 'Chat here about item uses and your actual market data. Research uses linked item references; paid Google Search is disabled.');
+  const marketDetails = create('details', 'arb-chat-market-details'), marketSummary = create('summary', '', 'Included market context'), facts = create('div', 'arb-research-facts'); marketDetails.append(marketSummary, facts);
+  const status = create('p', 'arb-muted'); status.setAttribute('role', 'status');
+  const connection = create('details', 'arb-chat-connection'), connectionTitle = create('summary', '', 'Gemini connection'), serviceStatus = create('p', 'arb-muted'); serviceStatus.setAttribute('role', 'status');
+  const accessLabel = create('label', '', 'Private chat access code'), accessInput = create('input'); accessInput.type = 'password'; accessInput.autocomplete = 'current-password'; accessInput.placeholder = 'Code printed by the secure setup script'; accessLabel.append(accessInput);
+  const unlock = button('Unlock chat'), recheck = button('Check connection'), lock = button('Lock', 'arb-text-button'), connectionActions = create('div', 'arb-research-actions'); connectionActions.append(unlock, recheck, lock);
+  const setupLink = create('a', 'arb-chat-setup-link', 'One-time free Gemini setup ↗'); setupLink.href = 'https://github.com/kaan-ozkan/kaan-ozkan.github.io/blob/main/ops/gemini-research/README.md'; setupLink.target = '_blank'; setupLink.rel = 'noopener noreferrer';
+  connection.append(connectionTitle, serviceStatus, accessLabel, connectionActions, setupLink);
+  const log = create('div', 'arb-chat-log'); log.setAttribute('role', 'log'); log.setAttribute('aria-label', 'Item conversation'); log.setAttribute('aria-live', 'polite');
+  const form = create('form', 'arb-chat-form'), label = create('label', 'arb-research-question-label', 'Ask Gemini about this item'), question = create('textarea'); question.rows = 3; question.maxLength = 2000; question.placeholder = 'Ask a question or follow up…'; label.append(question);
+  const actions = create('div', 'arb-research-actions'), send = create('button', 'arb-primary', 'Ask Gemini'), stop = button('Stop'), clear = button('Clear this chat', 'arb-text-button'); send.type = 'submit'; stop.hidden = true; actions.append(send, stop, clear); form.append(label, actions);
+  const fallback = create('details', 'arb-research-preview'), summary = create('summary', '', 'Review item briefing'), promptBox = create('textarea'), copy = button('Copy item briefing'); promptBox.readOnly = true; promptBox.rows = 10; promptBox.setAttribute('aria-label', 'Prepared research prompt'); fallback.append(summary, promptBox, copy);
+  const help = create('small', 'arb-research-attribution', 'Uses Gemini API free-tier access through your unbilled project. Quotas apply; there is no paid fallback. Conversations are saved only in this browser.');
+  body.append(identity, note, marketDetails, status, connection, log, form, fallback, help); panel.append(header, tabs, body); document.body.append(panel);
+  const entries = new Map(), saved = storedChats(); let selected = null, trigger = null, endpoint = '', health = null, token = '', authenticated = false, connectionBusy = false, connectionText = 'Checking Gemini connection…', persistTimer;
+  try { token = sessionStorage.getItem(SESSION_STORE) || ''; } catch {}
+  function persist() {
+    for (const [id, entry] of entries) saved.set(id, { id, name: entry.context.item.name, question: entry.question, messages: entry.messages.slice(-16) });
+    if (saved.has(selected)) { const current = saved.get(selected); saved.delete(selected); saved.set(selected, current); }
+    while (saved.size > 8) saved.delete(saved.keys().next().value);
+    try { localStorage.setItem(CHAT_STORE, JSON.stringify([...saved.values()])); } catch {}
+  }
+  const updateBriefing = () => { const entry = entries.get(selected); if (entry) promptBox.value = researchPrompt(entry.context, entry.question); };
+  async function api(path, { candidate = token, payload, signal } = {}) {
+    const response = await fetch(endpoint + path, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${candidate}` }, body: payload ? JSON.stringify(payload) : '{}', signal: signal || AbortSignal.timeout(65000) });
+    let data; try { data = await response.json(); } catch { throw new Error('The chat service returned an unreadable response. Try again later.'); }
+    if (!response.ok) { const error = new Error(data.error?.message || 'The chat request failed.'); error.code = data.error?.code; throw error; }
+    return data;
+  }
+  function updateActions() {
+    const entry = entries.get(selected);
+    question.disabled = !entry; send.disabled = !entry || entry.busy || !authenticated || !health?.configured || !entry.question.trim();
+    stop.hidden = !entry?.busy; clear.disabled = !entry || entry.busy;
+    unlock.disabled = connectionBusy || !health?.configured; recheck.disabled = connectionBusy; lock.hidden = !authenticated; accessLabel.hidden = authenticated;
+    serviceStatus.textContent = connectionText; connectionTitle.textContent = authenticated ? 'Gemini connected · free tier' : 'Connect free Gemini';
+  }
+  function safeLink(url, text) {
+    let parsed; try { parsed = new URL(url); } catch { return create('span', '', text); }
+    if (parsed.protocol !== 'https:') return create('span', '', text);
+    const link = create('a', '', text); link.href = parsed.href; link.target = '_blank'; link.rel = 'noopener noreferrer'; return link;
+  }
+  function appendReply(host, text, references) {
+    for (const part of text.split(/(\*\*[^*]+\*\*|\[\d+\])/g)) {
+      if (part.startsWith('**') && part.endsWith('**')) host.append(create('strong', '', part.slice(2, -2)));
+      else if (/^\[\d+\]$/.test(part) && references[Number(part.slice(1, -1)) - 1]) host.append(safeLink(references[Number(part.slice(1, -1)) - 1].url, part));
+      else host.append(document.createTextNode(part));
+    }
+  }
+  function renderChat() {
+    const entry = entries.get(selected); log.replaceChildren(); form.hidden = !entry;
+    if (!entry) { log.append(create('p', 'arb-muted', 'Choose an item to start a conversation.')); return; }
+    for (const message of entry.messages) {
+      const bubble = create('article', `arb-chat-message arb-chat-${message.role}`), caption = create('strong', 'arb-chat-author', message.role === 'user' ? 'You' : 'Gemini');
+      const text = create('div', 'arb-chat-text'); appendReply(text, message.text, message.references || []); bubble.append(caption, text);
+      if (message.references?.length) {
+        const sources = create('div', 'arb-chat-sources');
+        for (const [i, reference] of message.references.entries()) sources.append(safeLink(reference.url, `[${i + 1}] ${reference.title}`));
+        bubble.append(sources);
+      }
+      log.append(bubble);
+    }
+    if (entry.pending) { const pending = create('article', 'arb-chat-message arb-chat-user'); pending.append(create('strong', 'arb-chat-author', 'You'), create('div', 'arb-chat-text', entry.pending)); log.append(pending, create('p', 'arb-muted', 'Gemini is checking the item references and preparing a reply…')); }
+    if (entry.error) { const error = create('p', 'arb-chat-error', entry.error); error.setAttribute('role', 'alert'); log.append(error); }
+    if (!entry.messages.length && !entry.pending && !entry.error) log.append(create('p', 'arb-muted', 'Ask about crafting uses, demand, pricing, or how many units are worth buying.'));
+    log.scrollTop = log.scrollHeight;
+  }
   function render() {
-    const focused = tabs.contains(document.activeElement) ? document.activeElement.dataset.researchItem : null;
-    tabs.replaceChildren();
-    for (const [id, entry] of entries) {
-      const tab = create('button', '', entry.context.item.name); tab.type = 'button'; tab.dataset.researchItem = id; tab.setAttribute('aria-pressed', String(id === selected));
-      tab.addEventListener('click', () => { selected = id; render(); onItemSelect(id); }); tabs.append(tab);
-    }
+    const focused = tabs.contains(document.activeElement) ? document.activeElement.dataset.researchItem : null; tabs.replaceChildren();
+    for (const [id, entry] of entries) { const tab = button(entry.context.item.name, ''); tab.dataset.researchItem = id; tab.setAttribute('aria-pressed', String(id === selected)); tab.addEventListener('click', () => { selected = id; render(); onItemSelect(id); }); tabs.append(tab); }
     if (focused) tabs.querySelector(`[data-research-item="${focused}"]`)?.focus({ preventScroll: true });
-    const entry = entries.get(selected); identity.textContent = entry ? entry.context.item.name : 'Choose an item';
-    question.disabled = !entry; actions.hidden = !entry; fallback.hidden = !entry;
-    facts.replaceChildren();
-    if (!entry) { status.textContent = 'Use the ChatGPT button beside an item name or in its detail view.'; question.value = ''; return; }
-    if (question.value !== entry.question) question.value = entry.question;
-    status.textContent = entry.loading ? 'Checking recorded history and available quantities… You can continue with the data already shown.' : 'Market context ready. Open ChatGPT to research item uses and discuss the flip.';
-    for (const [name, market] of Object.entries(entry.context.markets || {})) {
-      const row = create('div', `market-${name}`), label = create('strong', '', NAMES[name]);
-      row.append(label, create('span', '', price(market.ask)), create('small', '', `${market.depth?.units == null ? 'Unknown' : `${market.depth.exact ? '' : '≥'}${market.depth.units}`} near-price units · ${market.stock ?? '?'} total listed`)); facts.append(row);
-    }
-    updatePrompt();
+    const entry = entries.get(selected); identity.textContent = entry ? entry.context.item.name : 'Choose an item'; marketDetails.hidden = !entry; fallback.hidden = !entry; facts.replaceChildren();
+    if (entry) {
+      if (question.value !== entry.question) question.value = entry.question;
+      status.textContent = entry.loading ? 'Checking recorded prices, history, and near-price quantities…' : 'Market context ready. Replies use this dated snapshot and linked item references.';
+      for (const [name, market] of Object.entries(entry.context.markets || {})) { const row = create('div', `market-${name}`); row.append(create('strong', '', NAMES[name]), create('span', '', price(market.ask)), create('small', '', `${market.depth?.units == null ? 'Unknown' : `${market.depth.exact ? '' : '≥'}${market.depth.units}`} near-price units · ${market.stock ?? '?'} total listed`)); facts.append(row); }
+      updateBriefing();
+    } else { status.textContent = 'Use the Gemini button beside an item name or in its detail view.'; question.value = ''; }
+    updateActions(); renderChat();
   }
+  async function checkConnection() {
+    connectionBusy = true; connectionText = 'Checking Gemini connection…'; updateActions();
+    try {
+      if (!endpoint) {
+        const response = await fetch('assets/research-config.json?v=20261216-gemini10', { cache: 'no-cache', signal: AbortSignal.timeout(10000) }); if (!response.ok) throw new Error('The chat connection is not configured.');
+        const config = await response.json(), url = new URL(config.endpoint);
+        if (url.protocol !== 'https:' || !url.hostname.endsWith('.workers.dev') || url.username || url.password) throw new Error('Invalid chat service configuration.'); endpoint = url.origin;
+      }
+      const response = await fetch(endpoint + '/health', { cache: 'no-store', signal: AbortSignal.timeout(10000) }); if (!response.ok) throw new Error('The chat service is unavailable.');
+      health = await response.json(); if (health.service !== 'forever-item-research') throw new Error('Unexpected chat service.');
+      if (!health.configured) { authenticated = false; connection.open = true; connectionText = 'One-time setup is needed: connect a key from a Gemini project without billing enabled. See the setup link below.'; }
+      else if (token) { await api('/session'); authenticated = true; connectionText = 'Unlocked for this browser tab. Free quota limits apply.'; connection.open = false; }
+      else { authenticated = false; connection.open = true; connectionText = 'Enter the private access code printed by the secure setup script. Your Gemini API key stays on the server.'; }
+    } catch (error) { authenticated = false; connection.open = true; connectionText = error.message; if (error.code === 'unauthorized') { token = ''; try { sessionStorage.removeItem(SESSION_STORE); } catch {} } }
+    finally { connectionBusy = false; updateActions(); }
+  }
+  unlock.addEventListener('click', async () => {
+    if (!health?.configured || connectionBusy) return; const candidate = accessInput.value.trim(); if (!candidate) { accessInput.focus(); return; }
+    connectionBusy = true; connectionText = 'Unlocking chat…'; updateActions();
+    try { await api('/session', { candidate }); token = candidate; authenticated = true; try { sessionStorage.setItem(SESSION_STORE, token); } catch {} accessInput.value = ''; connection.open = false; connectionText = 'Unlocked for this browser tab. Free quota limits apply.'; question.focus(); }
+    catch (error) { authenticated = false; connectionText = error.message; }
+    finally { connectionBusy = false; updateActions(); }
+  });
+  accessInput.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); unlock.click(); } });
+  recheck.addEventListener('click', checkConnection);
+  lock.addEventListener('click', () => { for (const entry of entries.values()) entry.controller?.abort(); token = ''; authenticated = false; try { sessionStorage.removeItem(SESSION_STORE); } catch {} connection.open = true; connectionText = 'Chat locked. Enter the private access code to continue.'; updateActions(); });
+  async function submit(event) {
+    event?.preventDefault(); const entry = entries.get(selected); if (!entry || entry.busy || !authenticated || !health?.configured || !entry.question.trim()) return;
+    let messages; try { messages = prepareMessages(entry.messages, entry.question); } catch (error) { entry.error = error.message; renderChat(); return; }
+    const submitted = messages.at(-1).text; entry.busy = true; entry.pending = submitted; entry.error = ''; entry.question = ''; entry.controller = new AbortController(); render();
+    try {
+      const reply = await api('/chat', { payload: { itemId: entry.context.item.id, briefing: researchPrompt(entry.context), messages }, signal: AbortSignal.any([entry.controller.signal, AbortSignal.timeout(65000)]) });
+      if (typeof reply.text !== 'string' || !reply.text.trim()) throw new Error('Gemini returned no reply.');
+      entry.messages.push({ role: 'user', text: submitted }, { role: 'assistant', text: reply.text.slice(0, 10000), references: Array.isArray(reply.references) ? reply.references.slice(0, 8) : [] }); entry.messages = entry.messages.slice(-16);
+    } catch (error) {
+      if (!entry.question) entry.question = submitted; entry.error = error.name === 'AbortError' ? 'Reply stopped.' : error.message;
+      if (error.code === 'unauthorized') { authenticated = false; token = ''; connection.open = true; connectionText = 'The private access code needs to be entered again.'; try { sessionStorage.removeItem(SESSION_STORE); } catch {} }
+    } finally { entry.busy = false; entry.pending = null; entry.controller = null; persist(); if (entries.get(selected) === entry) render(); }
+  }
+  form.addEventListener('submit', submit); stop.addEventListener('click', () => entries.get(selected)?.controller?.abort());
+  clear.addEventListener('click', () => { const entry = entries.get(selected); if (!entry || entry.busy) return; entry.messages = []; entry.error = ''; entry.question = DEFAULT_QUESTION; saved.delete(selected); persist(); render(); });
+  question.addEventListener('input', () => { const entry = entries.get(selected); if (entry) { entry.question = question.value; updateBriefing(); updateActions(); clearTimeout(persistTimer); persistTimer = setTimeout(persist, 400); } });
+  question.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!send.disabled) form.requestSubmit(); } });
+  copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(promptBox.value); status.textContent = 'Item briefing copied.'; } catch { fallback.open = true; promptBox.focus(); promptBox.select(); status.textContent = 'Select and copy the briefing below.'; } });
   const shell = document.querySelector('.shell');
-  function syncMode() {
-    const modal = !panel.hidden && matchMedia('(max-width:700px)').matches;
-    panel.setAttribute('role', modal ? 'dialog' : 'complementary');
-    if (modal) panel.setAttribute('aria-modal', 'true'); else panel.removeAttribute('aria-modal');
-    if (shell) shell.inert = modal;
-  }
+  function syncMode() { const modal = !panel.hidden && matchMedia('(max-width:700px)').matches; panel.setAttribute('role', modal ? 'dialog' : 'complementary'); if (modal) panel.setAttribute('aria-modal', 'true'); else panel.removeAttribute('aria-modal'); if (shell) shell.inert = modal; }
   window.addEventListener('resize', syncMode);
-  function hide() { panel.hidden = true; document.body.classList.remove('arb-research-open'); syncMode(); onLayout(); if (trigger?.isConnected) trigger.focus({ preventScroll: true }); }
+  function hide() { persist(); panel.hidden = true; document.body.classList.remove('arb-research-open'); syncMode(); onLayout(); if (trigger?.isConnected) trigger.focus({ preventScroll: true }); }
   close.addEventListener('click', hide);
   panel.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); hide(); }
-    if (event.key === 'Tab' && matchMedia('(max-width:700px)').matches) {
-      const focusable = [...panel.querySelectorAll('button,a[href],textarea,summary')].filter(node => !node.disabled && node.getClientRects().length), first = focusable[0], last = focusable.at(-1);
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-    }
+    if (event.key === 'Tab' && matchMedia('(max-width:700px)').matches) { const focusable = [...panel.querySelectorAll('button,a[href],textarea,input,summary')].filter(node => !node.disabled && node.getClientRects().length), first = focusable[0], last = focusable.at(-1); if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); } }
   });
-  question.addEventListener('input', () => { const entry = entries.get(selected); if (entry) { entry.question = question.value; updatePrompt(); } });
-  copy.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(promptBox.value); status.textContent = 'Research prompt copied. Paste it into ChatGPT.'; }
-    catch { fallback.open = true; promptBox.focus(); promptBox.select(); status.textContent = 'Select and copy the prepared prompt below.'; }
-  });
+  checkConnection();
   return {
     get isOpen() { return !panel.hidden; },
-    get selectedItemId() { return selected; },
+    get selectedItemId() { return selected || [...saved.keys()].at(-1) || null; },
     open(context = null, opener = null) {
       trigger = opener || document.activeElement;
       if (context) {
         selected = context.item.id;
-        if (!entries.has(selected) && entries.size >= 8) entries.delete(entries.keys().next().value);
-        const prior = entries.get(selected); entries.set(selected, { context, question: prior?.question || '', loading: true });
+        if (!entries.has(selected) && entries.size >= 8) { const removable = [...entries.keys()].find(id => !entries.get(id).busy); if (removable != null) entries.delete(removable); }
+        const prior = entries.get(selected), stored = saved.get(selected);
+        if (prior) { prior.context = context; prior.loading = true; }
+        else entries.set(selected, { context, question: typeof stored?.question === 'string' ? stored.question.slice(0, 2000) : DEFAULT_QUESTION, messages: stored?.messages || [], loading: true, busy: false, error: '', pending: null });
       }
       panel.hidden = false; document.body.classList.add('arb-research-open'); render(); syncMode(); onLayout(); (context ? question : close).focus({ preventScroll: true });
     },
-    update(context, loading = false) {
-      const entry = entries.get(context.item.id); if (!entry) return;
-      entry.context = context; entry.loading = loading; if (selected === context.item.id) render();
-    },
+    update(context, loading = false) { const entry = entries.get(context.item.id); if (!entry) return; entry.context = context; entry.loading = loading; if (selected === context.item.id) render(); },
     hide,
   };
 }

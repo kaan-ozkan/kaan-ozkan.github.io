@@ -1,9 +1,9 @@
-import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261216-research9';
-import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261216-research9';
-import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261216-research9';
-import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261216-research9';
-import { priceHistory } from './history-model.js?v=20261216-research9';
-import { neutralGap, matchesNeutralGap, nearPriceDepth, meetsNearMinimum, sortNeutralGaps, validPriceBook } from './market-depth.js?v=20261216-research9';
+import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261216-gemini10';
+import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261216-gemini10';
+import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261216-gemini10';
+import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261216-gemini10';
+import { priceHistory } from './history-model.js?v=20261216-gemini10';
+import { neutralGap, matchesNeutralGap, nearPriceDepth, meetsNearMinimum, sortNeutralGaps, validPriceBook } from './market-depth.js?v=20261216-gemini10';
 
 const $ = id => document.getElementById(id);
 const HOUR = 3600000;
@@ -32,7 +32,7 @@ function localDataUrl(value, fallback) { return typeof value === 'string' && /^d
 
 function options() {
   return { pricingMode, jokerSellFraction: Math.min(100, Math.max(1, field('arb-joker-target'))) / 100, route: $('arb-route').value, fee: Math.min(.99, field('arb-fee') / 100), costCopper: Math.round(field('arb-cost') * 10000),
-    search: $('arb-search').value, minProfitCopper: Math.round(field('arb-profit') * 10000), minRoi: field('arb-roi'),
+    search: $('arb-search').value, minProfitCopper: Math.round(field('arb-profit') * 10000), minSellCopper: Math.round(field('arb-sell-value') * 10000), minRoi: field('arb-roi'),
     minBuyOrders: field('arb-buy-orders'), minSellOrders: field('arb-sell-orders'), minVolume: field('arb-volume'),
     hideQuiet: $('arb-quiet').checked, hideSuspicious: $('arb-hide-suspicious').checked,
     maxSupplyDays: field('arb-max-supply'), minConfidence: $('arb-confidence').value,
@@ -51,9 +51,9 @@ function itemLink(row, { small = false } = {}) {
 function researchButton(id = null) {
   const button = create('button', 'arb-research-button'); button.type = 'button';
   if (id) button.dataset.researchId = id;
-  button.setAttribute('aria-label', id ? `Research ${item(id).name} with ChatGPT` : 'Open item research');
-  button.title = 'Research with ChatGPT';
-  const logo = create('img'); logo.src = 'assets/chatgpt-mark.svg'; logo.width = 18; logo.height = 18; logo.alt = ''; logo.loading = 'lazy'; button.append(logo);
+  button.setAttribute('aria-label', id ? `Research ${item(id).name} with Gemini` : 'Open item research');
+  button.title = 'Research with Gemini';
+  const logo = create('img'); logo.src = 'assets/gemini-mark.png'; logo.width = 18; logo.height = 18; logo.alt = ''; logo.loading = 'lazy'; button.append(logo);
   button.addEventListener('click', () => openItemResearch(id, button)); return button;
 }
 
@@ -89,7 +89,7 @@ function syncResearchSelection() {
 async function openItemResearch(id = null, trigger = null) {
   if (!snapshot) return;
   try {
-    researchLoader ||= import('./item-research.js?v=20261216-research9');
+    researchLoader ||= import('./item-research.js?v=20261216-gemini10');
     const module = await researchLoader;
     researchPanel ||= module.createResearchPanel({ onLayout: () => window.dispatchEvent(new Event('resize')), onItemSelect: syncResearchSelection });
     const selected = id || (view === 'item' ? selectedItem : null) || researchPanel.selectedItemId;
@@ -272,6 +272,7 @@ function renderTables() {
     filtered = sorted(marketItems(snapshot), marketSort, marketDirection, 'market').filter(row => {
       const buy = row.markets[buyName], sell = row.markets[sellName];
       if (query && !row.name.toLowerCase().includes(query) && String(row.id) !== query) return false;
+      if (settings.minSellCopper > 0 && !(sell?.ask >= settings.minSellCopper)) return false;
       if (settings.minBuyOrders > 0 && !(buy?.listings >= settings.minBuyOrders)) return false;
       if (settings.minSellOrders > 0 && !(sell?.listings >= settings.minSellOrders)) return false;
       if (settings.minVolume > 0 && !(salesPerDay(sell) >= settings.minVolume)) return false;
@@ -670,7 +671,7 @@ async function runSimulation(event) {
       input.history = historyForSimulation;
     }
     if (request !== simulationRequest) return;
-    const worker = new Worker('assets/simulation-worker.js?v=20261216-research9', { type: 'module' }); simulationWorker = worker;
+    const worker = new Worker('assets/simulation-worker.js?v=20261216-gemini10', { type: 'module' }); simulationWorker = worker;
     worker.onmessage = async ({ data }) => {
       if (request !== simulationRequest) return;
       worker.terminate(); simulationWorker = null; $('sim-run').disabled = false; $('sim-cancel').hidden = true;
@@ -745,7 +746,7 @@ document.addEventListener('focusin', event => { if (!event.target.closest('.arb-
 document.addEventListener('keydown', event => { if (event.key === 'Escape') document.querySelector('.arb-advanced').open = false; });
 document.addEventListener('keydown', event => { if (active() && event.key === '/' && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) { event.preventDefault(); $('arb-search').focus(); } });
 $('arb-filters').addEventListener('submit', event => event.preventDefault());
-for (const id of ['arb-profit', 'arb-roi', 'arb-volume', 'arb-buy-orders', 'arb-sell-orders', 'arb-max-supply', 'arb-confidence', 'arb-hide-suspicious', 'arb-quiet', 'arb-vendor-only']) $(id).addEventListener('input', () => { page = 0; renderTables(); });
+for (const id of ['arb-profit', 'arb-sell-value', 'arb-roi', 'arb-volume', 'arb-buy-orders', 'arb-sell-orders', 'arb-max-supply', 'arb-confidence', 'arb-hide-suspicious', 'arb-quiet', 'arb-vendor-only']) $(id).addEventListener('input', () => { page = 0; renderTables(); });
 for (const id of ['arb-depth-percent', 'arb-depth-min', 'arb-depth-scope', 'arb-depth-unchecked', 'arb-gap-direction', 'arb-gap-faction', 'arb-gap-min']) $(id).addEventListener('input', () => {
   const apply = () => { page = 0; nearDepthCache.clear(); renderTables(); if (id === 'arb-depth-percent') syncResearchSelection(); };
   if (['arb-depth-percent', 'arb-depth-min', 'arb-gap-min'].includes(id)) { clearTimeout(depthFilterTimer); depthFilterTimer = setTimeout(apply, 120); }
