@@ -6,6 +6,7 @@ requires both an explicit enable secret and the platform's ZeroGPU environment.
 import hmac
 import json
 import os
+import time
 from .service import App, validate
 from .knowledge import Knowledge
 
@@ -39,6 +40,27 @@ def answer(app, token, payload, env=os.environ):
         return {'error':{'code':'hosted_unavailable','message':'ZeroGPU could not complete this reply. Quota or capacity may be unavailable. No local or paid fallback was used.'},'_status':503}
 
 
+def owner_evaluate(app,token,env=os.environ):
+    """Fixed smoke cases only. Never accepts a client-selected prompt or model."""
+    expected=env.get('HF_TOKEN','')
+    if not expected or not isinstance(token,str) or len(token)>512 or not hmac.compare_digest(token,expected):
+        return {'error':{'code':'unauthorized','message':'Owner authorization required.'},'_status':401}
+    if not enabled(env) or app.model is None:return {'error':{'code':'hosting_disabled','message':'Hosted inference is disabled.'},'_status':503}
+    if not app.busy.acquire(blocking=False):return {'error':{'code':'busy','message':'Lusus is answering another question.'},'_status':429}
+    try:
+        from .evaluation_cases import CASES,guarded_record
+        from .prepare import SYSTEM
+        results=[]
+        for label,question,facts,_ in CASES:
+            started=time.monotonic()
+            raw=app.model.reply(SYSTEM+'\n\n'+facts,[{'role':'user','text':question}],max_tokens=220)
+            results.append(guarded_record({'case':label,'answer':raw,'seconds':round(time.monotonic()-started,2)}))
+        return {'kind':'Fixed four-case smoke check, not a broad quality benchmark','backend':'zerogpu','adapterRevision':env.get('LUSUS_ADAPTER_REVISION','main'),'rawPassed':sum(row['rawPassed'] for row in results),'passed':sum(row['passed'] for row in results),'total':len(results),'results':results,'_status':200}
+    except Exception:
+        return {'error':{'code':'evaluation_unavailable','message':'Hosted evaluation could not finish. No local or paid fallback was used.'},'_status':503}
+    finally:app.busy.release()
+
+
 def load_hosted_model(gpu_decorator, env=os.environ):
     if not enabled(env) or not env.get('SPACES_ZERO_GPU'):
         raise PermissionError('Hosted weights may load only on an explicitly enabled ZeroGPU Space. Local GPU use is forbidden here.')
@@ -53,7 +75,9 @@ def load_hosted_model(gpu_decorator, env=os.environ):
     tokenizer=AutoTokenizer.from_pretrained(MODEL_ID,revision=MODEL_REVISION,trust_remote_code=False)
     tokenizer.pad_token=tokenizer.eos_token
     base=AutoModelForCausalLM.from_pretrained(MODEL_ID,revision=MODEL_REVISION,torch_dtype=torch.bfloat16,device_map='cpu',trust_remote_code=False)
-    model=PeftModel.from_pretrained(base,adapter_repo,token=env['HF_TOKEN'],is_trainable=False).merge_and_unload(safe_merge=True).eval()
+    # PEFT otherwise infers CUDA from ZeroGPU's virtual availability and asks
+    # safetensors to load on a real GPU before one has been assigned.
+    model=PeftModel.from_pretrained(base,adapter_repo,token=env['HF_TOKEN'],revision=env.get('LUSUS_ADAPTER_REVISION','main'),is_trainable=False,torch_device='cpu').merge_and_unload(safe_merge=True).eval()
     # ZeroGPU registers module-scope placement for its startup pack/offload step.
     # No model construction or training occurs inside the timed GPU function.
     model=model.to('cuda')
@@ -96,4 +120,7 @@ def build_app():
         probe.click(lambda:health(app),inputs=[],outputs=output,api_name='health',queue=False)
         run=gr.Button('Private API',visible=False)
         run.click(lambda service_token,body:answer(app,service_token,body),inputs=[token,payload],outputs=output,api_name='chat',concurrency_limit=1)
+        owner_token=gr.Textbox(type='password',visible=False,value='')
+        evaluate=gr.Button('Owner smoke checks',visible=False)
+        evaluate.click(lambda owner:owner_evaluate(app,owner),inputs=[owner_token],outputs=output,api_name='evaluate',concurrency_limit=1)
     return demo.queue(max_size=4,default_concurrency_limit=1)

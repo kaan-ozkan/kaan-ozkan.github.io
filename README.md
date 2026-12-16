@@ -90,8 +90,8 @@ To estimate independently, a future collector would need raw Blizzard auctions w
 ## Validation
 
 Lusus's hosted migration and deployment instructions are in
-[ZeroGPU operations](ops/lusus-zerogpu/README.md). Inference is initially disabled;
-Hugging Face account connection and explicit activation approval are required.
+[ZeroGPU operations](ops/lusus-zerogpu/README.md). Hosted inference was activated
+after account connection and explicit approval on 2026-12-16.
 Local GPU start/restart, inference tests and training require fresh confirmation
 per [AGENTS.md](AGENTS.md). CPU-only tests use fake model replies.
 

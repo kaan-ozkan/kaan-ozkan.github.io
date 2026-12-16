@@ -1,7 +1,7 @@
 # Lusus · local auction assistant
 
-The website now targets the [ZeroGPU hosting bridge](../ops/lusus-zerogpu/README.md),
-initially disabled pending account connection and approval. This file documents
+The website now uses the [ZeroGPU hosting bridge](../ops/lusus-zerogpu/README.md),
+activated after explicit user approval. This file documents
 the optional local mode. **Ask before every local start/restart, real inference
 test or training run.** Commands below are operator instructions, not standing
 permission to execute them. Local start/training require interactive consent.
@@ -92,6 +92,24 @@ There is no paid teacher generating examples. Training and evaluation reports
 are saved next to the adapter. A small pilot's lower loss is not proof of good
 trading advice; inspect the held-out replies and runtime checks before relying
 on it. Retraining is a deliberate command, not an hourly task.
+
+## Isolated training candidates
+
+To preserve the current adapter during an approved training run, select a new
+directory under `.local/lusus/runs`:
+
+```powershell
+.local/lusus-env/Scripts/python.exe -m lusus.train --steps 240 --run-dir .local/lusus/runs/my-candidate
+```
+
+The terminal requires the user to type `TRAIN`. The candidate adapter and its
+checkpoints stay in that directory, with atomic progress updates in
+`training-progress.json`. Existing completed candidate directories are rejected.
+The default `.local/lusus/adapter` remains unchanged. Compare held-out results and
+real response checks before promoting the candidate. Four fixed smoke cases are
+shared with the owner-only hosted evaluation endpoint; they are not a broad
+quality benchmark. Hosted evaluation requires separate owner authorization and
+explicit approval for that real inference batch.
 
 ## Knowledge and market context
 

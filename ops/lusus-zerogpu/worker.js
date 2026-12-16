@@ -2,6 +2,7 @@
 const SITE = 'https://kaan-ozkan.github.io';
 const MAX_BODY = 128000, MAX_RESULT = 256000;
 const failure = (code, message) => ({error:{code,message}});
+function stageError(stage,cause) { const error=new Error('Hosted request failed');error.stage=stage;error.causeType=cause?.name;return error; }
 export function spaceOrigin(value) {
   const url = new URL(value);
   if (url.protocol !== 'https:' || !/^[a-z0-9-]+\.hf\.space$/.test(url.hostname) || url.username || url.password || url.port || url.pathname !== '/' || url.search || url.hash) throw new Error('Invalid Space origin');
@@ -43,15 +44,17 @@ export async function completed(stream) {
   } finally { await reader.cancel().catch(()=>{}); reader.releaseLock(); }
 }
 export async function callSpace(env, payload, fetcher=fetch, signal) {
-  const origin=spaceOrigin(env.HF_SPACE_URL);
+  let origin;try {origin=spaceOrigin(env.HF_SPACE_URL);}catch(error){throw stageError('space_origin',error);}
   const headers={'Content-Type':'application/json',Authorization:`Bearer ${env.HF_TOKEN}`};
-  const queued=await fetcher(origin+'/gradio_api/call/chat',{method:'POST',headers,body:JSON.stringify({data:[env.LUSUS_BACKEND_TOKEN,JSON.stringify(payload)]}),signal,redirect:'error'});
-  if(!queued.ok)throw new Error('Provider unavailable');
+  // Manual mode is supported by this compatibility date. Non-2xx responses
+  // (including redirects) are rejected without forwarding any credentials.
+  let queued;try {queued=await fetcher(origin+'/gradio_api/call/chat',{method:'POST',headers,body:JSON.stringify({data:[env.LUSUS_BACKEND_TOKEN,JSON.stringify(payload)]}),signal,redirect:'manual'});}catch(error){throw stageError('queue_fetch',error);}
+  if(!queued.ok)throw stageError('queue_http_'+queued.status);
   const {event_id:id}=await queued.json();
   if(typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(id))throw new Error('Invalid event');
-  const result=await fetcher(origin+'/gradio_api/call/chat/'+id,{headers:{Authorization:`Bearer ${env.HF_TOKEN}`},signal,redirect:'error'});
-  if(!result.ok)throw new Error('Provider unavailable');
-  return completed(result.body);
+  let result;try {result=await fetcher(origin+'/gradio_api/call/chat/'+id,{headers:{Authorization:`Bearer ${env.HF_TOKEN}`},signal,redirect:'manual'});}catch(error){throw stageError('result_fetch',error);}
+  if(!result.ok)throw stageError('result_http_'+result.status);
+  try{return await completed(result.body);}catch(error){throw stageError('result_stream',error);}
 }
 export function validPayload(body) {
   return body && typeof body==='object' && !Array.isArray(body) && !('model' in body) && !('tools' in body) &&
@@ -92,6 +95,6 @@ export default {
       const result=await callSpace(env,body,fetch,AbortSignal.any([request.signal,AbortSignal.timeout(110000)]));
       const status=Number.isInteger(result._status)&&result._status>=200&&result._status<=599?result._status:200;delete result._status;
       return reply(status,result);
-    } catch {return reply(503,failure('hosted_unavailable','ZeroGPU could not complete the reply. Free quota, queue capacity or startup time may be limiting it. No local or paid fallback was used.'));}
+    } catch (error) {const data=failure('hosted_unavailable','ZeroGPU could not complete the reply. Free quota, queue capacity or startup time may be limiting it. No local or paid fallback was used.');data.error.diagnostic={stage:error.stage||'request_setup',type:error.causeType||error.name};return reply(503,data);}
   }
 };

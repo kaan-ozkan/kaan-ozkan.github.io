@@ -38,3 +38,9 @@ test('provider errors or incomplete streams do not fabricate replies or fall bac
 test('hosted stop is honest about a request possibly continuing remotely',async()=>{
  const result=await worker.fetch(request('/cancel'),env);assert.equal((await result.json()).cancelled,false);
 });
+
+test('redirects are rejected with no credential forwarding using the supported Worker mode',async()=>{
+ const calls=[];
+ await assert.rejects(()=>callSpace(env,payload,async(url,options)=>{calls.push({url,options});return new Response(null,{status:302,headers:{Location:'https://evil.example'}});}),error=>error.stage==='queue_http_302');
+ assert.equal(calls.length,1);assert.equal(calls[0].options.redirect,'manual');
+});

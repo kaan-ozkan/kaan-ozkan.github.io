@@ -3,10 +3,11 @@ import json
 import threading
 import unittest
 from unittest.mock import Mock,patch
+import sys
 
 from lusus.conversation import requested_route,resolve_request,analysis_context,current_messages,grounded_overview
 from lusus.service import App
-from lusus.zerogpu_host import answer,health,load_hosted_model
+from lusus.zerogpu_host import answer,health,load_hosted_model,owner_evaluate
 from lusus.deploy_zerogpu import prepare,PUBLIC_MODULES
 from tests.test_lusus import fixture
 
@@ -16,6 +17,14 @@ def trade(item,name,route):
 
 
 class ContextChecks(unittest.TestCase):
+    def test_smoke_checks_reject_price_swaps_and_invented_mail_delays(self):
+        from lusus.evaluation_cases import thin_depth_check,negative_net_check
+        self.assertTrue(thin_depth_check('Only 10 units are verified; the net is 36c and the maximum purchase is 76c.'))
+        self.assertFalse(thin_depth_check('Only 10 units are verified; margin is 36c and ceiling 76c. At the quoted purchase price of 80c, there is no profit.'))
+        self.assertTrue(negative_net_check('Pass: the quoted purchase loses 24c before expiry losses.'))
+        self.assertFalse(negative_net_check('Watch: the margin is -24c; proceeds are locked for 24 hours after sale.'))
+        self.assertFalse(negative_net_check('Pass: the margin is -24c; proceeds are locked for 24 hours after sale.'))
+
     def test_real_context_builder_uses_the_same_route_candidates_as_cards(self):
         app=App.__new__(App);app.snapshot=fixture();app.model=None;app.refresh_error=''
         app.refresh=Mock();app.history=Mock(return_value=None);app.knowledge=Mock()
@@ -84,6 +93,52 @@ class ContextChecks(unittest.TestCase):
 
 
 class HostingChecks(unittest.TestCase):
+    def test_owner_smoke_checks_require_owner_and_enabled_state_before_inference(self):
+        app=Mock();env={'HF_TOKEN':'owner-only','LUSUS_ENABLED':'0'}
+        self.assertEqual(owner_evaluate(app,'wrong',env)['_status'],401)
+        self.assertEqual(owner_evaluate(app,'owner-only',env)['_status'],503)
+        app.model.reply.assert_not_called()
+
+    def test_owner_smoke_checks_share_cases_with_local_evaluation_and_release_lock(self):
+        app=Mock();app.busy=threading.Lock()
+        app.model.reply.side_effect=['I am Lusus.','Only 10 units are verified, with 36c profit and a maximum purchase of 76c.','Pass: the quoted purchase loses 24c.','The quest use is unverified.']
+        result=owner_evaluate(app,'owner-only',{'HF_TOKEN':'owner-only','LUSUS_ENABLED':'1'})
+        self.assertEqual(result['_status'],200);self.assertEqual(result['rawPassed'],4)
+        self.assertEqual(result['total'],4);self.assertFalse(app.busy.locked())
+        app.model.reply.side_effect=RuntimeError('sensitive provider internals')
+        result=owner_evaluate(app,'owner-only',{'HF_TOKEN':'owner-only','LUSUS_ENABLED':'1'})
+        self.assertEqual(result['_status'],503);self.assertNotIn('sensitive',json.dumps(result));self.assertFalse(app.busy.locked())
+
+    def test_hosted_adapter_loads_on_cpu_before_virtual_cuda_registration(self):
+        # Reproduce PEFT's real ZeroGPU failure with fake modules only.
+        torch=Mock();torch.bfloat16='bf16'
+        tokenizer=Mock();transformers=Mock();transformers.AutoTokenizer.from_pretrained.return_value=tokenizer
+        peft=Mock();merged=Mock()
+        def load_adapter(*args,**kwargs):
+            if kwargs.get('torch_device')!='cpu':raise RuntimeError('No CUDA GPUs are available')
+            result=Mock();result.merge_and_unload.return_value.eval.return_value=merged
+            return result
+        peft.PeftModel.from_pretrained.side_effect=load_adapter
+        decorator=Mock(side_effect=lambda **kwargs:lambda fn:fn)
+        env={'LUSUS_ENABLED':'1','SPACES_ZERO_GPU':'1','LUSUS_ADAPTER_REPO':'owner/private','LUSUS_ADAPTER_REVISION':'private-candidate','HF_TOKEN':'fake-token'}
+        with patch.dict(sys.modules,{'torch':torch,'transformers':transformers,'peft':peft}):
+            model=load_hosted_model(decorator,env)
+        self.assertIs(model.tokenizer,tokenizer)
+        self.assertEqual(peft.PeftModel.from_pretrained.call_args.kwargs['revision'],'private-candidate')
+        self.assertNotEqual(transformers.AutoModelForCausalLM.from_pretrained.call_args.kwargs['revision'],'private-candidate')
+        merged.to.assert_called_once_with('cuda')
+        decorator.assert_called_once_with(duration=45)
+
+    def test_candidate_run_cannot_overwrite_the_current_adapter(self):
+        from lusus.train import output_paths
+        from lusus.knowledge import STATE
+        candidate=STATE/'runs'/'test-isolation'
+        output,checkpoint,progress=output_paths(candidate)
+        self.assertEqual(output,candidate.resolve()/'adapter')
+        self.assertNotEqual(output,(STATE/'adapter').resolve())
+        for path in (STATE/'adapter',STATE/'runs',STATE.parent/'outside'):
+            with self.assertRaises(ValueError):output_paths(path)
+
     def test_disabled_or_unauthorized_host_never_calls_model(self):
         app=Mock();env={'LUSUS_BACKEND_TOKEN':'test-only','LUSUS_ENABLED':'0'}
         self.assertEqual(answer(app,'wrong','{}',env)['_status'],401)

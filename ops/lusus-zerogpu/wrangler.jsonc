@@ -4,6 +4,6 @@
   "compatibility_date": "2026-12-01",
   "account_id": "da2d84334579b6410237603c8c76b4d8",
   "workers_dev": true,
-  "vars": { "LUSUS_ENABLED": "0" },
+  "vars": { "LUSUS_ENABLED": "1" },
   "observability": { "enabled": false }
 }

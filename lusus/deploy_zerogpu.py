@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 ROOT=Path(__file__).resolve().parents[1]
-PUBLIC_MODULES=('__init__.py','analysis.py','conversation.py','knowledge.py','prepare.py','service.py','consent.py','zerogpu_host.py')
+PUBLIC_MODULES=('__init__.py','analysis.py','conversation.py','evaluation_cases.py','knowledge.py','prepare.py','service.py','consent.py','zerogpu_host.py')
 ADAPTER_FILES=('adapter_config.json','adapter_model.safetensors')
 
 
@@ -54,6 +54,8 @@ def deploy(stage, root=ROOT):
     backend_token=secrets.token_urlsafe(40)
     for key,value in {'LUSUS_ENABLED':'0','LUSUS_BACKEND_TOKEN':backend_token,'HF_TOKEN':token}.items():api.add_space_secret(space_repo,key=key,value=value)
     api.add_space_variable(space_repo,key='LUSUS_ADAPTER_REPO',value=adapter_repo)
+    # Reset any experimental revision when deploying the uploaded stable adapter.
+    api.add_space_variable(space_repo,key='LUSUS_ADAPTER_REVISION',value='main')
     api.upload_folder(repo_id=space_repo,repo_type='space',folder_path=stage,commit_message='Deploy Lusus ZeroGPU service with inference disabled')
     info=api.space_info(space_repo)
     host=getattr(info,'host',None)

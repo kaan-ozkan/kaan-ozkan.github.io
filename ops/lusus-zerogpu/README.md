@@ -5,8 +5,9 @@ Space. Your PC can be off. The existing Qwen3-4B adapter is reused; migration
 does not train a model. The Worker is `forever-lusus`, entirely separate from
 the `forever-auction-clock` collector trigger.
 
-**Current rollout: inference disabled.** Packaging, tests and deployment do not
-authorize starting Lusus. Ask the user before activating hosted inference, any
+**Current rollout: hosted inference activated with the user's explicit approval
+on 2026-12-16.** Packaging, tests and deployment alone do not authorize starting
+Lusus. Ask the user before a new hosted activation/test batch, any
 real inference test, local model start/restart, or training. See [AGENTS.md](../../AGENTS.md).
 Local entry points also require fresh interactive `START` or `TRAIN` consent.
 Never feed that confirmation on the user's behalf.
@@ -14,12 +15,20 @@ Never feed that confirmation on the user's behalf.
 Uploaded with the user's approval on 2026-12-16:
 
 - Private adapter: `mashimashmashi/lusus-adapter-private` (uploaded weights verified against the local SHA256).
-- [ZeroGPU Space](https://huggingface.co/spaces/mashimashmashi/lusus-auction-assistant): application source deployed with `LUSUS_ENABLED=0`.
-- [Website bridge health](https://forever-lusus.kozkan5624.workers.dev/health): all four connection secrets configured; inference disabled.
+- [ZeroGPU Space](https://huggingface.co/spaces/mashimashmashi/lusus-auction-assistant): activated with `LUSUS_ENABLED=1` after approval.
+- [Website bridge health](https://forever-lusus.kozkan5624.workers.dev/health): all four connection secrets configured; hosted inference enabled.
 
 The Hugging Face token's permissions were sufficient for the private upload,
-Space creation and configuration. No model loading, inference or training was
-used to verify the deployment.
+Space creation and configuration. The initial upload was verified without
+inference; subsequent activation and real hosted checks were separately approved.
+
+An approved local full pass (240 steps, all 957 examples) took 26m 41s of
+training on the 4090 Laptop GPU, plus final evaluation/save. The final checkpoint
+and saved step-200 checkpoint were uploaded to separate private model branches.
+Both failed two of the four stricter raw-response smoke cases; the stable
+40-step adapter passed all four on the same reviewed cases. The live Space uses
+stable `main`; candidate branches are retained for research, not promoted.
+No local Lusus service is running after the completed training run.
 
 ## Account and deployment
 
@@ -60,8 +69,9 @@ Secrets are set with SDK calls and Wrangler stdin, without echoing values:
 
 - Space: `HF_TOKEN`, `LUSUS_BACKEND_TOKEN`, `LUSUS_ENABLED=0`.
 - Space variable: `LUSUS_ADAPTER_REPO`.
+- Optional Space variable: `LUSUS_ADAPTER_REVISION`, default `main`, to test a private candidate branch without overwriting the working adapter.
 - Worker: `HF_TOKEN`, `HF_SPACE_URL`, `LUSUS_BACKEND_TOKEN`, `CHAT_ACCESS_SHA256`.
-- Worker variable: `LUSUS_ENABLED=0` in `wrangler.jsonc`.
+- Worker variable: `LUSUS_ENABLED` in `wrangler.jsonc` (currently `1` after approved activation; set `0` before a disabled rollout).
 
 The existing `.local/lusus/access-code.txt` remains the browser's private chat
 password. Only its SHA256 hash goes to Cloudflare. HF and backend tokens stay
@@ -107,6 +117,21 @@ For an explicitly approved local session, edit the endpoint to
 The browser will never automatically switch to that endpoint.
 
 ## CPU-only regression checks
+
+The hidden Gradio `evaluate` endpoint is owner-only: it requires the owner's
+server-side HF token, an enabled model, and the shared generation lock. It runs
+only the same four fixed smoke cases used by `lusus.evaluate`; it cannot select
+a model or accept arbitrary test prompts. It reports both raw and filtered
+answers. These checks consume real ZeroGPU quota and require explicit approval.
+Use `LUSUS_ADAPTER_REVISION` to compare a private candidate branch before replacing
+the working `main` adapter. Do not upload evaluation transcripts to public repos.
+
+Two startup compatibility details matter: PEFT must receive `torch_device='cpu'`
+when loading the private adapter, and the Worker uses manual redirects and rejects
+non-2xx responses. This avoids CUDA access before ZeroGPU allocation and avoids
+unsupported `redirect: 'error'` behavior with the configured Worker date. Redirects
+never forward provider credentials to another host. Provider failures expose only
+a safe stage/type diagnostic, never provider response bodies or secrets.
 
 ```powershell
 python -m unittest discover -s tests -p 'test_lusus*.py' -v

@@ -265,7 +265,19 @@ summary without a retry. A disabled ZeroGPU Gradio host and Cloudflare bridge ar
 implemented under `ops/lusus-zerogpu`. With the user's explicit upload approval,
 the adapter was uploaded to private `mashimashmashi/lusus-adapter-private` and its
 SHA256 verified. The ZeroGPU Space `mashimashmashi/lusus-auction-assistant` and
-Worker connection secrets are deployed. Both enable flags remain `0`.
-Keep hosted inference disabled until explicit activation/testing approval.
+Worker connection secrets are deployed. The user subsequently approved local
+training and hosted activation/testing; both enable flags are now `1`. Real hosted
+route reversal checks passed. Local training was launched in an isolated run
+directory after the user personally typed `TRAIN` in the interactive terminal.
+Future local starts/training and new inference test batches still need fresh
+approval. Candidate progress lives under ignored `.local/lusus/runs`.
+
+The approved full pass completed successfully: 240 steps, epoch 1.0 across 957
+examples, 26m 41s training. Its final and step-200 candidates were compared on
+ZeroGPU via private branches. Manual review found swapped purchase prices and
+an invented 24-hour mail delay; stricter smoke checks scored each candidate 2/4,
+against stable's 4/4. Keep the stable 40-step adapter on `main`; both stable local
+weights and private model `main` were verified unchanged. No local GPU process
+remains. Do not repeat training without fresh approval.
 
 A fully functioning Arbitrage tab on the user's existing GitHub Pages site, fed by a reliable scheduled collector, displaying timestamped, fee-adjusted Alliance → Neutral opportunities (and optionally other directions), stock and liquidity context, filters and CSV export, **without pretending that stale listings or estimated sales are real-time confirmed transactions**, and operating within API terms/free quotas.
