@@ -103,6 +103,7 @@ python -m unittest discover -s tests -p 'test_lusus*.py' -v
 node --test tests/item-research.test.mjs tests/lusus-zerogpu.test.mjs
 python collector/build_site.py --ui-only
 node tests/browser-check.mjs
+node --input-type=module -e "process.env.LUSUS_TEST_HOSTED='1'; await import('./tests/browser-check.mjs')"
 ```
 
 Tests use fake replies and fixture markets, including the reported Vulture

@@ -10,6 +10,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { FIELDS, makeWorkspaceFixture, makeDetailFixture, makeCollectedHistoryFixture, makeSimulationHistoryFixture } from './fixtures/workspace-fixture.mjs';
 
 const { chromium }=createRequire(import.meta.url)('../.local/browser-tools/node_modules/playwright-core');
+// Both transports use intercepted fake replies: never call a real model here.
+const hostedChat=process.env.LUSUS_TEST_HOSTED==='1';
+const chatEndpoint=hostedChat?'https://forever-lusus.kozkan5624.workers.dev':'http://127.0.0.1:8766';
 const executablePath=[process.env.BROWSER,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -79,11 +82,11 @@ try {
   });
   await context.route('**/data/catalog.json*',route=>responseFor(route,{schemaVersion:1,items:latest.items}));
   const chatRequests=[];let busyFailure=false,chatConfigured=true;
-  await context.route('**/assets/research-config.json*',route=>route.fulfill({json:{endpoint:'http://127.0.0.1:8766'}}));
-  await context.route('http://127.0.0.1:8766/**',async route=>{
+  await context.route('**/assets/research-config.json*',route=>route.fulfill({json:{endpoint:chatEndpoint}}));
+  await context.route(chatEndpoint+'/**',async route=>{
     const path=new URL(route.request().url()).pathname;
     if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type,Authorization'}});
-    if(path==='/health')return route.fulfill({json:{service:'lusus',configured:chatConfigured,model:'lusus-local',nativeSearch:false}});
+    if(path==='/health')return route.fulfill({json:{service:'lusus',configured:chatConfigured,model:'lusus-test',backend:hostedChat?'zerogpu':'local',nativeSearch:false}});
     if(route.request().headers().authorization!=='Bearer controlled-private-code')return route.fulfill({status:401,json:{error:{code:'unauthorized',message:'Incorrect private access code.'}}});
     if(path==='/session')return route.fulfill({json:{authenticated:true}});
     assert.equal(path,'/chat');chatRequests.push(route.request().postDataJSON());
@@ -313,7 +316,7 @@ try {
   assert.match(prepared,/400 total units listed/);assert.match(prepared,/exactly 10 units/);assert.match(prepared,/Use supplied item references/);
   const pageCount=context.pages().length,urlBeforeChat=page.url();
   await research.getByRole('button',{name:'Ask Lusus',exact:true}).click();
-  assert.ok(await research.getByRole('button',{name:'Stop',exact:true}).isVisible());
+  assert.ok(await research.getByRole('button',{name:hostedChat?'Stop waiting':'Stop',exact:true}).isVisible());
   // Reopening a busy item must retain its request and receive its actual reply.
   await research.getByRole('button',{name:'Close item research'}).click();
   await oily.locator('[data-research-id="6358"]').click();
@@ -321,6 +324,10 @@ try {
   assert.equal(context.pages().length,pageCount);assert.equal(page.url(),urlBeforeChat);
   assert.equal(chatRequests.length,1);assert.equal(chatRequests[0].itemId,6358);assert.equal(chatRequests[0].messages.length,1);
   assert.match(await research.getByRole('log').innerText(),/Blackmouth Oil/);
+  if(hostedChat) {
+    assert.ok(await research.getByText('Open the local dashboard ↗').isHidden());
+    assert.ok(await research.getByText('Lusus connected · ZeroGPU',{exact:true}).count());
+  }
   assert.ok(await research.locator('.arb-chat-calculations').first().evaluate(node=>node.open));
   assert.match(await research.locator('.arb-chat-calculations').first().innerText(),/Max\. zero-margin buy/);
   assert.equal(await research.getByRole('log').locator('img').count(),0,'Model HTML must remain inert text');
