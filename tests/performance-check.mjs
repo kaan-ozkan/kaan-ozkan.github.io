@@ -120,6 +120,20 @@ try {
   const stickySearch=await page.locator('#arb-search').boundingBox();
   assert.ok(stickySearch && stickySearch.y>=0 && stickySearch.y+stickySearch.height<=report.viewport.height,'Item search should remain accessible while scrolling long tables');
   report.arbitrage={layout,synchronousInput,queryRows:queryFrames,scroll:dashboardScroll,stickySearch};
+  assert.equal(requests.filter(url=>url.includes('/data/commerce.json')).length,0,'Vendor and recipe data should load only when needed');
+  report.commerce={};
+  for(const kind of ['vendor','profession']) {
+    const start=performance.now();await page.locator(`#arb-tab-${kind}`).click();
+    await page.waitForSelector(`#arb-${kind}-rows tr[data-commerce-id]`);
+    const elapsedMs=Math.round(performance.now()-start);
+    const rows=await page.locator(`#arb-${kind}-rows>tr`).count();assert.ok(rows<=50,'Reference views must paginate their DOM');
+    const searchMs=await page.evaluate(()=>{const input=document.getElementById('arb-search'),start=performance.now();input.value='Linen';input.dispatchEvent(new Event('input',{bubbles:true}));return performance.now()-start;});
+    assert.ok(searchMs<20,'Reference search input must stay responsive');await page.waitForTimeout(200);
+    await page.locator('#arb-search').fill('');await page.waitForTimeout(200);
+    report.commerce[kind]={elapsedMs,rows,searchHandlerMs:searchMs,scroll:await scrollSample(page,cdp)};
+    assert.equal(await page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length),0);
+    await page.screenshot({path:`.local/${kind}-real-data.png`});
+  }
   report.longTasks=await page.evaluate(()=>window.__qaLongTasks);
   report.errors=errors;
   assert.deepEqual(errors,[]);

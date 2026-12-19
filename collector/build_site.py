@@ -37,7 +37,7 @@ def public_sources(root, ui_only=False):
     if ui_only:
         return sources
     data = root / ".local/output"
-    for name in ("latest.json", "latest.json.gz", "simulation-history.json", "status.json"):
+    for name in ("latest.json", "latest.json.gz", "simulation-history.json", "status.json", "commerce.json", "commerce.json.gz"):
         if (data / name).exists():
             sources["data/" + name] = data / name
     assets = root / ".local/assets"

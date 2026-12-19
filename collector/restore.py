@@ -105,16 +105,24 @@ def restore_assets(archive_bytes, directory):
         for entry in entries:
             name = PurePosixPath(entry.filename)
             if name.is_absolute() or ".." in name.parts or not (
-                entry.filename == "catalog.json" or re.fullmatch(r"icons/[0-9a-f]{24}\.(?:jpg|jpeg|png|webp)", entry.filename)
+                entry.filename in ("catalog.json", "commerce-cache.json.gz") or re.fullmatch(r"icons/[0-9a-f]{24}\.(?:jpg|jpeg|png|webp)", entry.filename)
             ):
                 raise ValueError("Unexpected asset archive path")
-            if entry.file_size > (10_000_000 if entry.filename == "catalog.json" else 256_000):
+            if entry.file_size > (10_000_000 if entry.filename in ("catalog.json", "commerce-cache.json.gz") else 256_000):
                 raise ValueError("Asset member exceeds size limit")
         if "catalog.json" not in archive.namelist():
             raise ValueError("Missing cached item catalog")
         catalog = json.loads(archive.read("catalog.json"))
         if catalog.get("schemaVersion") != 1 or not isinstance(catalog.get("items"), dict):
             raise ValueError("Invalid cached item catalog")
+        if "commerce-cache.json.gz" in archive.namelist():
+            with gzip.GzipFile(fileobj=io.BytesIO(archive.read("commerce-cache.json.gz"))) as stream:
+                raw = stream.read(32_000_001)
+            if len(raw) > 32_000_000:
+                raise ValueError("Commerce cache exceeds expanded limit")
+            reference = json.loads(raw)
+            if reference.get("schemaVersion") != 1 or reference.get("game") != "Forever" or not all(isinstance(reference.get(key), dict) for key in ("items", "vendors", "vendorIndex", "recipes")):
+                raise ValueError("Invalid cached commerce reference")
         for entry in entries:
             target = directory.joinpath(*PurePosixPath(entry.filename).parts)
             target.parent.mkdir(parents=True, exist_ok=True)

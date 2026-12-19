@@ -1,0 +1,64 @@
+// CPU-only UI checks with intercepted item/market references; no AI calls.
+import assert from 'node:assert/strict';
+import {existsSync,mkdirSync} from 'node:fs';
+import {spawn} from 'node:child_process';
+import {createRequire} from 'node:module';
+import {gzipSync} from 'node:zlib';
+import http from 'node:http';
+import {setTimeout as delay} from 'node:timers/promises';
+import {makeCommerceFixture} from './fixtures/commerce-fixture.mjs';
+import {makeCollectedHistoryFixture,makeDetailFixture} from './fixtures/workspace-fixture.mjs';
+const {chromium}=createRequire(import.meta.url)('../.local/browser-tools/node_modules/playwright-core');
+const executablePath=[process.env.BROWSER,'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','/usr/bin/chromium'].find(p=>p&&existsSync(p));
+assert.ok(executablePath);mkdirSync('.local',{recursive:true});
+const server=spawn(process.env.PYTHON||'python',['collector/serve.py','--port','8781'],{stdio:'ignore',windowsHide:true});
+let browser,page;
+try {
+ for(let n=0;n<60;n++){const ready=await new Promise(resolve=>{const request=http.get('http://127.0.0.1:8781/',response=>{response.resume();resolve(response.statusCode===200);});request.on('error',()=>resolve(false));});if(ready)break;await delay(100);}
+ browser=await chromium.launch({executablePath,headless:true});const context=await browser.newContext({viewport:{width:1440,height:1000}});
+ const {snapshot,reference}=makeCommerceFixture();let referenceRequests=0,failReference=true;
+ const reply=(route,data)=>route.request().url().split('?')[0].endsWith('.gz')?route.fulfill({contentType:'application/gzip',body:gzipSync(Buffer.from(JSON.stringify(data)))}):route.fulfill({json:data});
+ await context.route('https://**/*',route=>route.abort());
+ await context.route('**/data/latest.json*',route=>reply(route,snapshot));
+ await context.route('**/data/status.json*',route=>reply(route,{schemaVersion:1,publishedAt:snapshot.fetchedAt,checkedAt:snapshot.fetchedAt,markets:Object.fromEntries(Object.entries(snapshot.markets).map(([k,v])=>[k,v.snapshot]))}));
+ await context.route('**/data/catalog.json*',route=>reply(route,{schemaVersion:1,items:snapshot.items}));
+ await context.route('**/data/commerce.json*',route=>{referenceRequests++;return failReference?route.fulfill({status:503,body:'offline'}):reply(route,reference);});
+ await context.route('**/data/history/*',route=>{const id=Number(new URL(route.request().url()).pathname.split('/').at(-1).replace('.json',''));const value=makeCollectedHistoryFixture(2589);value.itemId=id;return reply(route,value);});
+ await context.route('https://auctionhouse.tk.gg/api/m/**',route=>{const match=new URL(route.request().url()).pathname.match(/\/m\/([^/]+)\/item\/(\d+)/);const value=makeDetailFixture(match[1],2589);const market=Object.values(snapshot.markets).find(m=>m.key===match[1]);value.item.id=Number(match[2]);value.bookT=market.snapshot;value.house.snapshot=market.snapshot;return reply(route,value);});
+ page=await context.newPage();const errors=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('http://127.0.0.1:8781/#arbitrage/market');await page.waitForSelector('#arb-market-rows a[data-item-id]');
+ assert.equal(referenceRequests,0,'Reference data is lazy');
+ await page.locator('#arb-tab-vendor').click();await page.getByRole('button',{name:'Retry reference data'}).first().waitFor({state:'visible'});
+ failReference=false;await page.locator('#arb-vendor-root').getByRole('button',{name:'Retry reference data'}).click();
+ await page.waitForSelector('#arb-vendor-rows tr[data-commerce-id="159"]');
+ assert.equal(await page.locator('#arb-vendor-rows>tr').count(),2);
+ assert.equal(await page.locator('#arb-vendor-rows tr[data-commerce-id="159"] .commerce-match').count(),3);
+ assert.equal(await page.locator('#arb-vendor-rows .commerce-condition').count(),1);
+ await page.locator('#arb-vendor-rows .commerce-condition').click();assert.match(await page.locator('.commerce-details').textContent(),/Reputation.*Honored/);
+ await page.locator('#arb-vendor-root').getByLabel('Conditions',{exact:true}).selectOption('plain');assert.equal(await page.locator('#arb-vendor-rows>tr').count(),1);
+ await page.locator('#arb-search').fill('Water');await page.waitForTimeout(250);assert.equal(await page.locator('#arb-vendor-rows a[data-item-id="159"]').count(),1);
+ await page.locator('#arb-search').press('Escape');
+ await page.locator('#arb-vendor-rows [data-inline-history="159"]').click();await page.waitForSelector('#arb-inline-vendor-159 svg');
+ assert.equal(await page.locator('#arb-inline-vendor-159').locator('xpath=..').getAttribute('colspan'),'6');
+ await page.waitForTimeout(300);assert.ok(await page.locator('#arb-inline-vendor-159').isVisible(),'Book updates preserve expanded chart');
+ await page.screenshot({path:'.local/vendor-desktop.png'});
+ await page.locator('#arb-search').fill('');await page.waitForTimeout(200);await page.locator('#arb-tab-profession').click();await page.waitForSelector('#arb-profession-rows tr[data-commerce-id="3275"]');
+ assert.equal(referenceRequests,2,'Both views share the successful cached reference');
+ const recipe=page.locator('#arb-profession-rows tr[data-commerce-id="3275"]');
+ const before=await recipe.locator('td.market-alliance .money').allTextContents();
+ await page.getByRole('spinbutton',{name:'Number of crafts'}).fill('5');await page.waitForTimeout(250);
+ const after=await recipe.locator('td.market-alliance .money').allTextContents();assert.notDeepEqual(after,before,'Craft quantity changes cost and net');
+ await recipe.getByRole('button',{name:'Recipe details for Linen Bandage',exact:true}).click();assert.match(await page.locator('.commerce-details').textContent(),/whole purchase/);
+ await page.locator('#arb-profession-root').getByLabel('Profession',{exact:true}).selectOption('First Aid');assert.equal(await page.locator('#arb-profession-rows>tr').count(),1);
+ await page.locator('#arb-profession-root').getByLabel('Materials',{exact:true}).selectOption('auction');assert.notDeepEqual(await recipe.locator('td.market-alliance .money').allTextContents(),after);
+ await recipe.locator('[data-inline-history="1251"]').click();await page.waitForSelector('#arb-inline-profession-3275 svg');
+ assert.equal(await page.locator('#arb-inline-profession-3275').locator('xpath=..').getAttribute('colspan'),'5');
+ await page.screenshot({path:'.local/profession-desktop.png'});
+ await page.setViewportSize({width:390,height:844});await page.locator('#arb-tab-vendor').click();
+ assert.ok(await page.locator('#arb-search').isVisible());
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'No document overflow on mobile');
+ await page.screenshot({path:'.local/vendor-mobile.png',fullPage:true});
+ await page.locator('#arb-tab-profession').click();await page.screenshot({path:'.local/profession-mobile.png',fullPage:true});
+ assert.deepEqual(errors,[]);console.log('Commerce browser checks passed: lazy loading/retry, reference reuse, requirements, green borders, filters/search, craft quantities, AH-only costs, inline charts and mobile layout.');
+} catch(error){if(page)await page.screenshot({path:'.local/commerce-browser-error.png',fullPage:true}).catch(()=>{});throw error;}
+finally{if(browser)await browser.close();server.kill();}

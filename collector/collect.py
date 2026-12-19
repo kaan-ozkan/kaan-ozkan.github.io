@@ -20,10 +20,12 @@ import urllib.request
 
 if __package__ in (None, ""):
     from catalog import cache_catalog, icon_url
+    from commerce import publish as publish_commerce, refresh as refresh_commerce, enrich_snapshot
     from freshness import provider_versions
     from history import enrich_statistics, publish_history, update_history, validate_history
 else:
     from .catalog import cache_catalog, icon_url
+    from .commerce import publish as publish_commerce, refresh as refresh_commerce, enrich_snapshot
     from .freshness import provider_versions
     from .history import enrich_statistics, publish_history, update_history, validate_history
 
@@ -297,13 +299,14 @@ def collect(config, previous=None, fetcher=fetch_json, now=None, source_versions
     return snapshot, changed
 
 
-def write_outputs(snapshot, changed, output, now=None, history_state=None, assets=None, max_icons=500):
+def write_outputs(snapshot, changed, output, now=None, history_state=None, assets=None, max_icons=500, commerce_changed=False):
     output.mkdir(parents=True, exist_ok=True)
     moment = now or utc_now()
     now_ms = int(moment.timestamp() * 1000)
     history_state = update_history(snapshot, history_state, now_ms=now_ms)
     enrich_statistics(snapshot, history_state)
     asset_stats = cache_catalog(snapshot, assets or output.parent / "assets", max_icons=max_icons)
+    commerce_stats = publish_commerce(snapshot, assets or output.parent / "assets", output)
     publish_stats = publish_history(snapshot, history_state, output, now_ms=now_ms)
     (output / "history-state.json.gz").write_bytes(gzip.compress(
         json.dumps(history_state, separators=(",", ":"), allow_nan=False).encode(), compresslevel=9, mtime=0))
@@ -348,6 +351,7 @@ Source: {BASE} · collected {snapshot['fetchedAt']}
     summary += f"\nCompressed snapshot: **{len(packed):,} bytes**. At 24 new snapshots/day: **{metrics['sevenDayBytes'] / 1_000_000:.1f} MB / 7 days**, **{metrics['thirtyDayBytes'] / 1_000_000:.1f} MB / 30 days** (excluding artifact overhead and Pages builds).\n"
     summary += "\nSales fields are inferred units. Rolling 24-hour totals overlap; never sum them across hourly snapshots. Listing deltas are inventory changes, not sales. Individual auction IDs/expiry buckets are not provided by this feed.\n"
     summary += f"\nCatalog: {asset_stats['items']:,} items, {asset_stats['cachedItems']:,} with cached icons; {asset_stats['downloadedIcons']:,} new unique icons downloaded, {asset_stats['remainingIcons']:,} pending ({asset_stats['deferredIcons']:,} deferred by budget/limit, {asset_stats['failedIcons']:,} failed). Compiled chart history: {publish_stats['historyFiles']:,} item files; checkpoint {(metrics['historyCheckpointBytes'] / 1_000_000):.2f} MB.\n"
+    summary += f"\nVendor reference: {commerce_stats['marketVendorDetails']}/{commerce_stats['marketVendorCandidates']} listed candidate items checked. Recipes: {commerce_stats['recipes']}, including {commerce_stats['detailedRecipes']} detailed records.\n"
     for warning in snapshot["warnings"]:
         summary += f"\n- {warning}"
     (output / "summary.md").write_text(summary + "\n", encoding="utf-8")
@@ -360,7 +364,7 @@ Source: {BASE} · collected {snapshot['fetchedAt']}
             # Rotate two bounded checkpoints, preserving an earlier valid copy
             # if overwrite/upload of the other slot fails.
             slot = int(os.environ.get("GITHUB_RUN_NUMBER", "0")) % 2
-            renew_assets = bool(asset_stats["changed"] or os.environ.get("ASSETS_RENEW") == "true")
+            renew_assets = bool(asset_stats["changed"] or commerce_changed or os.environ.get("ASSETS_RENEW") == "true")
             handle.write(f"state_slot={slot}\nassets_changed={'true' if renew_assets else 'false'}\n")
     return metrics
 
@@ -415,8 +419,10 @@ def main():
         # the next hour. This is real retained evidence, not invented backfill.
         history_state = update_history(previous, now_ms=int(utc_now().timestamp() * 1000))
     snapshot, changed = collect(config, previous, source_versions=versions)
+    reference, reference_stats = refresh_commerce(snapshot, args.assets)
+    enrich_snapshot(snapshot, reference)
     metrics = write_outputs(snapshot, changed, args.output, history_state=history_state,
-                            assets=args.assets, max_icons=max(0, args.max_icons))
+                            assets=args.assets, max_icons=max(0, args.max_icons), commerce_changed=reference_stats['changed'])
     print(json.dumps({"changed": changed, **metrics}))
 
 

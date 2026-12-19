@@ -1,4 +1,4 @@
-import { moneyNode, formatTime } from './ui-money.js?v=20261216-lusus13';
+import { moneyNode, formatTime } from './ui-money.js?v=20261220-commerce1';
 const NAMES = { alliance: 'Alliance', horde: 'Horde', neutral: 'Blackwater' };
 const known = value => typeof value === 'number' && Number.isFinite(value);
 const price = value => known(value) ? `${value}c (${Math.floor(value / 10000)}g ${Math.floor(value % 10000 / 100)}s ${Math.round(value % 100)}c)` : 'unknown';
@@ -207,7 +207,7 @@ export function createResearchPanel({ onLayout = () => {}, onItemSelect = () => 
     connectionBusy = true; connectionText = 'Checking Lusus connection…'; updateActions();
     try {
       if (!endpoint) {
-        const response = await fetch('assets/research-config.json?v=20261216-lusus13', { cache: 'no-cache', signal: AbortSignal.timeout(10000) }); if (!response.ok) throw new Error('The chat connection is not configured.');
+        const response = await fetch('assets/research-config.json?v=20261220-commerce1', { cache: 'no-cache', signal: AbortSignal.timeout(10000) }); if (!response.ok) throw new Error('The chat connection is not configured.');
         const config = researchEndpoint((await response.json()).endpoint); if(generation!==connectionGeneration)return;endpoint=config.endpoint;local=config.local;
         try {token=(local?sessionStorage:localStorage).getItem(local?SESSION_STORE:BROWSER_STORE)||'';}catch{}
         localDashboard.hidden=!local;

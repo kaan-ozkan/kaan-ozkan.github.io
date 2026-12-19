@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "npcs": {
+    "263326": {
+      "mechanism": "auction",
+      "requirement": "Black Market auction: rotating lots and bidding; catalog value is not a fixed purchase price",
+      "source": "https://www.wowhead.com/forever/news/buy-gear-pets-mounts-and-more-on-the-wow-forever-black-market-auction-house-383078",
+      "checkedAt": "2026-12-20"
+    }
+  }
+}

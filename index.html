@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Mashi Vibin'</title>
-  <link rel="stylesheet" href="assets/arbitrage.css?v=20261216-lusus13" />
+  <link rel="stylesheet" href="assets/arbitrage.css?v=20261220-commerce1" />
   <style>
     :root {
       --bg-1: #09030f;
@@ -469,6 +469,8 @@
           <nav id="arb-workspace-tabs" class="arb-workspace-tabs" role="tablist" aria-label="Auction workspace">
             <a id="arb-tab-opportunities" class="arb-subtab" role="tab" href="#arbitrage/opportunities" aria-controls="arb-view-opportunities">Opportunities</a>
             <a id="arb-tab-market" class="arb-subtab" role="tab" href="#arbitrage/market" aria-controls="arb-view-market">All markets</a>
+            <a id="arb-tab-vendor" class="arb-subtab" role="tab" href="#arbitrage/vendor" aria-controls="arb-view-vendor">Vendor</a>
+            <a id="arb-tab-profession" class="arb-subtab" role="tab" href="#arbitrage/profession" aria-controls="arb-view-profession">Profession</a>
             <a id="arb-tab-simulation" class="arb-subtab" role="tab" href="#arbitrage/simulation" aria-controls="arb-view-simulation">Simulation</a>
             <span id="arb-item-tabs" class="arb-item-tabs"></span>
           </nav>
@@ -516,6 +518,8 @@
             <th class="market-neutral"><button type="button" data-market-sort="neutral-price">Unit buyout</button></th><th class="market-neutral"><button type="button" data-market-sort="neutral-orders">Orders</button><button type="button" class="arb-secondary-sort" data-market-sort="neutral-stock" title="Sort by units listed">Units</button></th><th class="market-neutral"><button type="button" data-market-sort="neutral-sales">Est. / day</button></th>
           </tr></thead><tbody id="arb-market-rows"></tbody></table></div>
         </section>
+        <section id="arb-view-vendor" class="arb-view" role="tabpanel" aria-labelledby="arb-tab-vendor" hidden><div id="arb-vendor-root"></div></section>
+        <section id="arb-view-profession" class="arb-view" role="tabpanel" aria-labelledby="arb-tab-profession" hidden><div id="arb-profession-root"></div></section>
         <div id="arb-pagination" class="arb-pagination"><span id="arb-page-label"></span><div><label>Rows<select id="arb-page-size"><option>25</option><option selected>50</option><option>100</option></select></label><button id="arb-prev" class="arb-button" type="button" disabled>Previous</button><button id="arb-next" class="arb-button" type="button" disabled>Next</button></div></div>
         <section id="arb-view-item" class="arb-view" role="tabpanel" aria-label="Item details" hidden>
           <div class="arb-item-heading"><div id="arb-item-identity"></div><div class="arb-item-actions"><span id="arb-item-research-action"></span><button id="arb-copy-link" type="button" class="arb-button">Copy item link</button></div></div>
@@ -686,7 +690,7 @@
       document.dispatchEvent(new CustomEvent('tabchange', { detail: { tab: tabName } }));
       updateAllTimers();
       if (tabName === 'arbitrage' && !arbitrageBoot) {
-        arbitrageBoot = import('./assets/arbitrage.js?v=20261216-lusus13').catch((error) => {
+        arbitrageBoot = import('./assets/arbitrage.js?v=20261220-commerce1').catch((error) => {
           document.getElementById('arb-status').textContent = 'Unable to load the auction workspace. Refresh the page to retry.';
           console.error(error);
           arbitrageBoot = null;

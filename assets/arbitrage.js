@@ -1,9 +1,9 @@
-import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261216-lusus13';
-import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261216-lusus13';
-import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261216-lusus13';
-import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261216-lusus13';
-import { priceHistory, salesHistory } from './history-model.js?v=20261216-lusus13';
-import { neutralGap, matchesNeutralGap, nearPriceDepth, meetsNearMinimum, sortNeutralGaps, validPriceBook } from './market-depth.js?v=20261216-lusus13';
+import { ROUTES, MARKET_NAMES, getMarketIndex, marketItems, opportunities, filterRows, sortRows, assessPrice, acquisitionCost, salesPerDay, rowsToCsv, csvCell } from './arbitrage-model.js?v=20261220-commerce1';
+import { moneyNode, moneyText, itemIcon, formatCount, formatEstimate, formatTime } from './ui-money.js?v=20261220-commerce1';
+import { drawHistory, drawEquity, MARKET_LABELS } from './charts.js?v=20261220-commerce1';
+import { loadItemTabs, saveItemTabs, savedRuns, saveRun, deleteRun } from './workspace-storage.js?v=20261220-commerce1';
+import { priceHistory, salesHistory } from './history-model.js?v=20261220-commerce1';
+import { neutralGap, matchesNeutralGap, nearPriceDepth, meetsNearMinimum, sortNeutralGaps, validPriceBook } from './market-depth.js?v=20261220-commerce1';
 
 const $ = id => document.getElementById(id);
 const HOUR = 3600000;
@@ -20,6 +20,7 @@ let historyForSimulation, historyForSimulationVersion;
 let itemTabSignature = '';
 let resizeTimer, pricingMode = 'conservative', checkingPublication = false, publishedRevision = '', pageCheckedAt = 0;
 let researchLoader, researchPanel;
+let commerceLoader, commercePanel;
 const researchRequests = new Map();
 
 function create(tag, className, text) { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; }
@@ -96,7 +97,7 @@ function syncResearchSelection() {
 async function openItemResearch(id = null, trigger = null) {
   if (!snapshot) return;
   try {
-    researchLoader ||= import('./item-research.js?v=20261216-lusus13');
+    researchLoader ||= import('./item-research.js?v=20261220-commerce1');
     const module = await researchLoader;
     researchPanel ||= module.createResearchPanel({ onLayout: () => window.dispatchEvent(new Event('resize')), onItemSelect: syncResearchSelection, onRouteSelect: route=>{ $('arb-route').value=route;$('arb-route').dispatchEvent(new Event('change')); } });
     const selected = id ?? 0;
@@ -171,10 +172,10 @@ function renderInlineDepth(state) {
 
 function itemNameWithChart(value) {
   const host = create('div', 'arb-item-name'), button = create('button', 'arb-chart-toggle');
-  const key = `${view}/${value.id}`, state = inlineHistories.get(key);
+  const chartKey = value.chartKey || value.id, key = `${view}/${chartKey}`, state = inlineHistories.get(key);
   button.type = 'button'; button.dataset.inlineHistory = value.id;
   button.setAttribute('aria-expanded', String(Boolean(state)));
-  button.setAttribute('aria-controls', `arb-inline-${view}-${value.id}`);
+  button.setAttribute('aria-controls', `arb-inline-${view}-${chartKey}`);
   button.setAttribute('aria-label', `Price history for ${value.name}`); button.title = 'Expand price history';
   button.textContent = state ? '▴' : '▾';
   if (state) state.button = button;
@@ -195,7 +196,7 @@ function closeInlineHistory(state) {
 
 function createInlineHistory(id, key, button) {
   const row = create('tr', 'arb-inline-history-row'), container = cell(row, ''), panel = create('section', 'arb-inline-history');
-  container.colSpan = view === 'market' ? 11 : 10; panel.id = `arb-inline-${view}-${id}`;
+  container.colSpan = ({market:11,vendor:6,profession:5})[view] || 10; panel.id = `arb-inline-${key.replace('/', '-')}`;
   const heading = create('div', 'arb-inline-heading'), title = create('h4', '', `${item(id).name} · price history`);
   title.id = `${panel.id}-title`; panel.setAttribute('aria-labelledby', title.id);
   const controls = create('div', 'arb-chart-controls');
@@ -268,7 +269,27 @@ function sorted(rows, key, order, identity) {
   return sortedCache.get(cacheKey);
 }
 
+async function renderCommerce() {
+  if (!snapshot || !['vendor','profession'].includes(view)) return;
+  try {
+    commerceLoader ||= import('./commerce.js?v=20261220-commerce1');
+    const module = await commerceLoader;
+    commercePanel ||= module.createCommerceViews({itemName:itemNameWithChart,
+      beforeRender:()=>{for(const state of [...inlineHistories.values()])if(/^(vendor|profession)\//.test(state.key))closeInlineHistory(state);},
+      onMetadata:metadata=>{
+        for(const [id,meta] of Object.entries(metadata)){
+          const old=catalog[id]||{},placeholder=old.category==='Unknown'||/^Item[ #]/.test(old.name||'');
+          catalog[id]={...meta,...old,icon:old.icon||meta.icon,name:placeholder?meta.name||old.name:old.name||meta.name,quality:placeholder?meta.quality||old.quality:old.quality||meta.quality};
+        }
+        searchIndex=Object.entries(catalog).map(([id,meta])=>({id:Number(id),name:meta.name||`Item #${id}`,lower:(meta.name||'').toLowerCase()}));
+      }
+    });
+    if (['vendor','profession'].includes(view)) await commercePanel.update(snapshot,$('arb-search').value,view);
+  } catch { commerceLoader=null;$('arb-status').textContent='Unable to load vendor and profession tools. Refresh to retry.'; }
+}
+
 function renderTables() {
+  if (['vendor','profession'].includes(view)) {renderCommerce();return;}
   if (!snapshot || !['market', 'opportunities'].includes(view)) return;
   const settings = options();
   $('arb-joker-info').hidden = view !== 'opportunities' || pricingMode !== 'joker';
@@ -443,7 +464,7 @@ async function checkPublication() {
 }
 
 function parseRoute() {
-  const match = /^#arbitrage(?:\/(opportunities|market|simulation|item)(?:\/(\d+))?)?$/.exec(location.hash);
+  const match = /^#arbitrage(?:\/(opportunities|market|vendor|profession|simulation|item)(?:\/(\d+))?)?$/.exec(location.hash);
   if (!match) return { view: 'opportunities', id: null };
   const id = Number(match[2]);
   return match[1] === 'item' && Number.isSafeInteger(id) && id > 0 ? { view: 'item', id } : { view: match[1] === 'item' ? 'opportunities' : match[1] || 'opportunities', id: null };
@@ -453,17 +474,17 @@ function activateWorkspace() {
   if (!location.hash.startsWith('#arbitrage')) { $('arb-search-results').hidden = true; return; }
   const route = parseRoute(), changed = view !== route.view || selectedItem !== route.id;
   view = route.view; selectedItem = route.id;
-  for (const name of ['opportunities', 'market', 'item', 'simulation']) $(`arb-view-${name}`).hidden = view !== name;
+  for (const name of ['opportunities', 'market', 'vendor', 'profession', 'item', 'simulation']) $(`arb-view-${name}`).hidden = view !== name;
   $('arb-joker-info').hidden = view !== 'opportunities' || pricingMode !== 'joker';
   $('arb-market-comparison').hidden = view !== 'market';
   const listView = view === 'opportunities' || view === 'market';
   $('arb-filter-area').hidden = !listView; $('arb-pagination').hidden = !listView; $('arb-export').hidden = !listView;
   for (const id of ['arb-profit', 'arb-roi', 'arb-sort']) $(id).closest('label').hidden = view === 'market';
-  for (const name of ['opportunities', 'market', 'simulation']) { const link = $(`arb-tab-${name}`); link.setAttribute('aria-selected', String(view === name)); link.tabIndex = view === name ? 0 : -1; }
+  for (const name of ['opportunities', 'market', 'vendor', 'profession', 'simulation']) { const link = $(`arb-tab-${name}`); link.setAttribute('aria-selected', String(view === name)); link.tabIndex = view === name ? 0 : -1; }
   if (view === 'item' && !itemTabs.includes(selectedItem)) { itemTabs.push(selectedItem); itemTabs = itemTabs.slice(-20); saveItemTabs(itemTabs); }
   renderItemTabs();
   if (changed) { page = 0; lastRendered = ''; }
-  if (snapshot) { renderOverview(); if (listView) renderTables(); else if (view === 'item') showItem(selectedItem); }
+  if (snapshot) { renderOverview(); if (listView || ['vendor','profession'].includes(view)) renderTables(); else if (view === 'item') showItem(selectedItem); }
   if (view === 'simulation') refreshSavedRuns();
   if (view === 'simulation' && snapshot) {
     const first = snapshot.history?.firstObservation;
@@ -688,7 +709,7 @@ async function runSimulation(event) {
       input.history = historyForSimulation;
     }
     if (request !== simulationRequest) return;
-    const worker = new Worker('assets/simulation-worker.js?v=20261216-lusus13', { type: 'module' }); simulationWorker = worker;
+    const worker = new Worker('assets/simulation-worker.js?v=20261220-commerce1', { type: 'module' }); simulationWorker = worker;
     worker.onmessage = async ({ data }) => {
       if (request !== simulationRequest) return;
       worker.terminate(); simulationWorker = null; $('sim-run').disabled = false; $('sim-cancel').hidden = true;
@@ -747,7 +768,7 @@ function renderLedger() {
 $('arb-search-form').addEventListener('submit', event => { event.preventDefault(); clearTimeout(searchTimer); updateSearch(); const match = searchMatches[searchSelection >= 0 ? searchSelection : 0]; if (match) { location.hash = `arbitrage/item/${match.id}`; $('arb-search-results').hidden = true; $('arb-search').setAttribute('aria-expanded', 'false'); } });
 $('arb-search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(updateSearch, 90); });
 $('arb-search').addEventListener('keydown', event => {
-  if (event.key === 'Escape') { $('arb-search-results').hidden = true; $('arb-search').setAttribute('aria-expanded', 'false'); }
+  if (event.key === 'Escape') { event.preventDefault(); $('arb-search-results').hidden = true; $('arb-search').setAttribute('aria-expanded', 'false'); }
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault(); if ($('arb-search-results').hidden) updateSearch(); if (!searchMatches.length) return;
     searchSelection = (searchSelection + (event.key === 'ArrowDown' ? 1 : -1) + searchMatches.length) % searchMatches.length;
