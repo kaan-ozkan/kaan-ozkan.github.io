@@ -63,8 +63,10 @@ def load_cache(path,seed=SEED):
                 for item_id,row in data[key].items():
                     previous=result[key].get(item_id)
                     if previous is None or row.get('checkedAt','')>=previous.get('checkedAt',''):result[key][item_id]=row
-            for key in ('indexCheckedAt','ahCheckedAt','vendorListComplete','recipeListComplete','sourceVersion','updatedAt'):
+            for key in ('indexCheckedAt','vendorListComplete','recipeListComplete','sourceVersion'):
                 if data.get('indexCheckedAt','')>=result.get('indexCheckedAt','') and key in data:result[key]=data[key]
+            for key in ('ahCheckedAt','updatedAt'):
+                if data.get(key,'')>result.get(key,''):result[key]=data[key]
         except (OSError,ValueError,TypeError):result['warnings'].append('A reference cache was unreadable; retained other available records.')
     return result
 
@@ -291,7 +293,8 @@ def publish(snapshot,assets,output):
       'vendors':cache['vendors'],'vendorIndex':cache['vendorIndex'],'recipes':list(cache['recipes'].values()),'items':cache['items'],'credits':CREDITS,'warnings':cache.get('warnings',[]),
       'coverage':{'marketVendorCandidates':len(candidates),'marketVendorDetails':len(candidates&set(cache['vendors'])),'vendorCatalogItems':len(cache['vendorIndex']),'vendorDetails':len(cache['vendors']),'recipes':len(cache['recipes']),'detailedRecipes':sum(bool(r.get('details')) for r in cache['recipes'].values()),'vendorListComplete':cache.get('vendorListComplete',False),'recipeListComplete':cache.get('recipeListComplete',False)}}
     atomic(output/'commerce.json',data);atomic(output/'commerce.json.gz',data,True)
-    snapshot['commerce']={'url':'data/commerce.json.gz','version':cache.get('updatedAt'),'coverage':data['coverage']}
+    version=hashlib.sha256((output/'commerce.json.gz').read_bytes()).hexdigest()[:16]
+    snapshot['commerce']={'url':'data/commerce.json.gz','version':version,'coverage':data['coverage']}
     return data['coverage']
 
 def main():

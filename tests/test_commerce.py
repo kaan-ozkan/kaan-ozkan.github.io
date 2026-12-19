@@ -102,6 +102,15 @@ class CommerceTests(unittest.TestCase):
                 result,stats=commerce.refresh({'items':{'159':{}}},root,max_details=1)
             self.assertEqual(result['vendors']['159']['sellCopper'],1);self.assertTrue(stats['warnings'])
 
+    def test_a_new_seed_keeps_its_version_when_an_older_artifact_has_the_same_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);seed=commerce.empty();old=commerce.empty()
+            seed.update(indexCheckedAt='2026-12-19T00:00:00Z',updatedAt='2026-12-20T00:00:00Z',ahCheckedAt='2026-12-20T00:00:00Z')
+            old.update(indexCheckedAt=seed['indexCheckedAt'],updatedAt='2026-12-19T01:00:00Z',ahCheckedAt='2026-12-19T01:00:00Z')
+            commerce.atomic(root/'seed.gz',seed,True);commerce.atomic(root/'artifact.gz',old,True)
+            result=commerce.load_cache(root/'artifact.gz',seed=root/'seed.gz')
+            self.assertEqual(result['updatedAt'],seed['updatedAt']);self.assertEqual(result['ahCheckedAt'],seed['ahCheckedAt'])
+
     def test_publish_reports_incomplete_details_and_stages_reference_only(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);assets=root/'assets-cache';output=root/'.local/output';cache=commerce.empty()
@@ -110,7 +119,12 @@ class CommerceTests(unittest.TestCase):
             snapshot={'markets':{'alliance':{'rows':[[159],[2320]]}}}
             with patch.object(commerce,'load_cache',return_value=cache):coverage=commerce.publish(snapshot,assets,output)
             self.assertEqual(coverage['marketVendorDetails'],1);self.assertEqual(coverage['marketVendorCandidates'],2)
-            self.assertEqual(snapshot['commerce']['version'],'fixed')
+            original_version=snapshot['commerce']['version'];self.assertEqual(len(original_version),16)
+            with patch.object(commerce,'load_cache',return_value=cache):commerce.publish(snapshot,assets,output)
+            self.assertEqual(snapshot['commerce']['version'],original_version)
+            cache['warnings']=['New reference information']
+            with patch.object(commerce,'load_cache',return_value=cache):commerce.publish(snapshot,assets,output)
+            self.assertNotEqual(snapshot['commerce']['version'],original_version)
             (output/'latest.json').write_text('{}');sources=public_sources(root)
             self.assertIn('data/commerce.json.gz',sources);self.assertNotIn('data/commerce-cache.json.gz',sources)
 
